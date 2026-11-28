@@ -6085,11 +6085,6 @@ void lim_parse_tpe_ie(struct mac_context *mac, struct pe_session *session,
 
 		min_count = QDF_MIN(local_tpe.max_tx_pwr_count,
 				    reg_tpe.max_tx_pwr_count);
-		if (non_psd_set && min_count >= MAX_NUM_EIRP_PWR_LEVEL) {
-			pe_debug("Clamp min_count %d to %d for chan_eirp_power",
-				 min_count, MAX_NUM_EIRP_PWR_LEVEL - 1);
-			min_count = MAX_NUM_EIRP_PWR_LEVEL - 1;
-		}
 		for (i = 0; i < min_count + 1; i++) {
 			if (vdev_mlme->reg_tpc_obj.tpe[i] !=
 			    QDF_MIN(local_tpe.tx_power[i], reg_tpe.tx_power[i]))
