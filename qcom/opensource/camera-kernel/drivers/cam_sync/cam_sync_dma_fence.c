@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "cam_sync_dma_fence.h"
@@ -250,13 +250,13 @@ static void __cam_dma_fence_dump_monitor_array(int dma_row_idx)
 }
 
 int cam_dma_fence_get_put_ref(
-	bool get_or_put, int32_t dma_fence_row_idx)
+	bool get_or_put, int32_t dma_fence_row_idx, struct dma_fence *expected_fence)
 {
 	struct dma_fence *dma_fence;
 	struct cam_dma_fence_row *row;
 	int rc = 0;
-	uint64_t seqno;
-	uint32_t refcnt;
+	uint64_t seqno = 0;
+	uint32_t refcnt = 0;
 
 	if ((dma_fence_row_idx < 0) ||
 		(dma_fence_row_idx >= CAM_DMA_FENCE_MAX_FENCES)) {
@@ -277,23 +277,29 @@ int cam_dma_fence_get_put_ref(
 	}
 
 	dma_fence = row->fence;
+
+	if (expected_fence && (dma_fence != expected_fence)) {
+		CAM_ERR(CAM_DMA_FENCE,
+			"dma fence mismatch at idx: %d exp: %pK actual: %pK row recycled",
+			dma_fence_row_idx, expected_fence, dma_fence);
+		spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
+		dma_fence_put(expected_fence);
+		return -EINVAL;
+	}
+
 	seqno = dma_fence->seqno;
 	refcnt = kref_read(&dma_fence->refcount);
-
 	if (get_or_put) {
 		dma_fence_get(dma_fence);
-		refcnt++;
 	} else if (kref_put(&dma_fence->refcount, dma_fence_release)) {
 		row->fence = NULL;
 		row->state = CAM_DMA_FENCE_STATE_INVALID;
-		refcnt = 0;
-	} else {
-		refcnt--;
 	}
 
 	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
 
-	CAM_DBG(CAM_DMA_FENCE, "Refcnt: %u after %s for dma fence with seqno: %llu",
+	CAM_DBG(CAM_DMA_FENCE,
+		"Refcnt: %u before %s for dma fence with seqno: %llu",
 		refcnt, (get_or_put ? "getref" : "putref"), seqno);
 
 	return rc;
