@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #include <linux/module.h>
 #include <linux/init.h>
@@ -1034,7 +1034,7 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 
 	if ((mbhc->current_plug == MBHC_PLUG_TYPE_NONE) &&
 	    detection_type) {
-		if (is_dio4482()) {
+		if (is_fsa4480_odm_method()) {
 			pr_info("%s: mbhc detect plug in, before sleep 100ms\n", __func__);
 			msleep(100);
 			pr_info("%s: mbhc detect plug in, after sleep 100ms\n", __func__);
@@ -1075,6 +1075,11 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 			mbhc->mbhc_fn->wcd_mbhc_detect_plug_type(mbhc);
 	} else if ((mbhc->current_plug != MBHC_PLUG_TYPE_NONE)
 			&& !detection_type) {
+		/*Disable micbias2 before disable L_DET*/
+		if (mbhc->mbhc_cb->mbhc_force_micbias_disable)
+			mbhc->mbhc_cb->mbhc_force_micbias_disable(
+					component, MIC_BIAS_2);
+
 		/* Disable external voltage source to micbias if present */
 		if (mbhc->mbhc_cb->enable_mb_source)
 			mbhc->mbhc_cb->enable_mb_source(mbhc, false);
@@ -1140,7 +1145,7 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 		extcon_set_state_sync(mbhc->extdev, extdev_type, 0);
 
 		if (mbhc->mbhc_cfg->enable_usbc_analog) {
-			if (is_dio4482()) {
+			if (is_fsa4480_odm_method()) {
 				odm_wcd_sleep_before();
 				pr_info("%s: plug out, before sleep 900ms\n", __func__);
 				msleep(900);
@@ -1317,6 +1322,11 @@ static irqreturn_t wcd_mbhc_btn_press_handler(int irq, void *data)
 	/* If switch interrupt already kicked in, ignore button press */
 	if (mbhc->in_swch_irq_handler) {
 		pr_debug("%s: Swtich level changed, ignore button press\n",
+			 __func__);
+		goto done;
+	}
+	if (work_busy(&mbhc->correct_plug_swch)) {
+		pr_debug("%s: plug detection in progress, ignore button press\n",
 			 __func__);
 		goto done;
 	}
@@ -1763,6 +1773,9 @@ static int wcd_mbhc_usbc_ana_event_handler(struct notifier_block *nb,
 				mbhc->mbhc_cb->lock_sleep(mbhc, false);
 			}
 		}
+#endif
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+	mbhc->mbhc_cb->mbhc_micbias_reg_detect(mbhc->component);
 #endif
 	} else if (mode < TYPEC_MAX_ACCESSORY) {
 #if IS_ENABLED(CONFIG_QCOM_WCD_USBSS_I2C)
