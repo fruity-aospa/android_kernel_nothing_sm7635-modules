@@ -628,9 +628,19 @@ int fts_fod_readdata(struct fts_ts_data *ts_data)
 
 static int fts_fod_recovery(struct fts_ts_data *ts_data)
 {
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+    FTS_FUNC_ENTER();
+    if ((ts_data->fod_mode == FTS_FOD_DISABLE) || (ts_data->fod_mode == 3)) {
+        fts_fod_set_reg(DISABLE);
+    } else {
+        fts_fod_set_reg(FTS_VAL_FOD_ENABLE);
+    }
+    FTS_FUNC_EXIT();
+#else
     if (ts_data->fod_mode) {
         fts_fod_set_reg(FTS_VAL_FOD_ENABLE);
     }
+#endif
     return 0;
 }
 
@@ -648,17 +658,38 @@ static int fts_fod_checkdown(struct fts_ts_data *ts_data)
     return (ts_data->fod_mode && ts_data->fod_fp_down);
 }
 
-__attribute__((unused)) static int fts_fod_suspend(struct fts_ts_data *ts_data)
+static int fts_fod_suspend(struct fts_ts_data *ts_data)
 {
-    ts_data->fod_fp_down = false;
-    fts_fod_set_reg(FTS_VAL_FOD_ENABLE);
+    u8 state = 0xFF;
+    int i = 0;
+    for (i = 0; i < FTS_MAX_RETRIES_WRITEREG; i++) {
+        fts_write_reg(FTS_REG_GESTURE_EN, ENABLE);
+        fts_msleep(1);
+        fts_read_reg(FTS_REG_GESTURE_EN, &state);
+        if (state == ENABLE)
+             break;
+    }
+    if (i >= FTS_MAX_RETRIES_WRITEREG)
+        FTS_ERROR("fts_fod_suspend set gesture to ENABLE failed,state:%d, reg_val:%x", state, FTS_REG_GESTURE_EN);
+    else if (i >= 0)
+        FTS_INFO("fts_fod_suspend set gesture to ENABLE successfully");
     return 0;
 }
-
-__attribute__((unused)) static int fts_fod_resume(struct fts_ts_data *ts_data)
+static int fts_fod_resume(struct fts_ts_data *ts_data)
 {
-    if (!fts_fod_checkdown(ts_data)) fts_fod_set_reg(FTS_VAL_FOD_ENABLE);
-    ts_data->fod_fp_down = false;
+    u8 state = 0xFF;
+    int i = 0;
+    for (i = 0; i < FTS_MAX_RETRIES_WRITEREG; i++) {
+        fts_write_reg(FTS_REG_GESTURE_EN, DISABLE);
+        fts_msleep(1);
+        fts_read_reg(FTS_REG_GESTURE_EN, &state);
+        if (state == DISABLE)
+            break;
+    }
+    if (i >= FTS_MAX_RETRIES_WRITEREG)
+        FTS_ERROR("fts_fod_resume set gesture to DISABLE failed,state:%d, reg_val:%x", state, FTS_REG_GESTURE_EN);
+    else if (i >= 0)
+        FTS_INFO("fts_fod_resume set gesture to DISABLE successfully");
     return 0;
 }
 
@@ -1240,7 +1271,6 @@ static int fts_read_touchdata_i2c(struct fts_ts_data *ts_data, u8 *buf)
 static int fts_read_parse_touchdata(struct fts_ts_data *ts_data, u8 *touch_buf)
 {
     int ret = 0;
-    u8 fod_state = 0xFF;
 
     memset(touch_buf, 0xFF, FTS_MAX_TOUCH_BUF);
     ts_data->ta_size = ts_data->touch_size;
@@ -1277,17 +1307,19 @@ static int fts_read_parse_touchdata(struct fts_ts_data *ts_data, u8 *touch_buf)
 
 #if FTS_FOD_EN
     if (ts_data->fod_mode) {
-        fts_read_reg(FTS_REG_FOD_MODE_EN, &fod_state);
-        if(fod_state == FTS_VAL_FOD_ENABLE) {
-            if (fts_fod_readdata(ts_data) == FTS_RETVAL_IGNORE_TOUCHES) {
-                fts_fod_report_key(ts_data);
-                if (ts_data->suspended) {
+        if (fts_fod_readdata(ts_data) == FTS_RETVAL_IGNORE_TOUCHES) {
+            fts_fod_report_key(ts_data);
+            if (ts_data->suspended) {
                 return TOUCH_IGNORE;
-                }
             }
         }
     }
 #endif
+
+    if (ts_data->palm_to_sleep_support) {
+        fts_palm_to_sleep_report_key(ts_data);
+    }
+
 
     if (ts_data->suspended && ts_data->gesture_support) {
         if (fts_gesture_readdata(ts_data, touch_buf) == FTS_RETVAL_IGNORE_TOUCHES)
@@ -2051,6 +2083,12 @@ static int fts_ts_suspend(struct device *dev)
     }
 #endif
 
+#if FTS_FOD_EN
+    if (ts_data->fod_mode) {
+            fts_fod_suspend(ts_data);
+        ts_data->need_work_in_suspend = true;
+    }
+#endif
 
     if (ts_data->gesture_support || ts_data->fod_mode) {
         fts_gesture_suspend(ts_data);
@@ -2141,6 +2179,12 @@ static int fts_ts_resume(struct device *dev)
     if (ts_data->gesture_support || ts_data->fod_mode) {
         fts_gesture_resume(ts_data);
     }
+
+#if FTS_FOD_EN
+    if (ts_data->fod_mode) {
+        fts_fod_resume(ts_data);
+    }
+#endif
 
     fts_ex_mode_recovery(ts_data);
     fts_fwdbg_recovery(ts_data);
@@ -2538,6 +2582,12 @@ int fts_ts_probe_entry(struct fts_ts_data *ts_data)
     }
 #endif
 
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+    ret = fts_test_init(ts_data);
+    if (ret) {
+        FTS_ERROR("init host test fail");
+    }
+#endif
 
     ret = fts_esdcheck_init(ts_data);
     if (ret) {
@@ -2568,6 +2618,9 @@ int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 
 err_irq_req:
     fts_esdcheck_exit(ts_data);
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+    fts_test_exit(ts_data);
+#endif
 #if FTS_PSENSOR_EN
     fts_proximity_exit(ts_data);
 #endif
@@ -2628,6 +2681,9 @@ int fts_ts_remove_entry(struct fts_ts_data *ts_data)
     free_irq(ts_data->irq, ts_data);
     fts_fwupg_exit(ts_data);
     fts_esdcheck_exit(ts_data);
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+    fts_test_exit(ts_data);
+#endif
 #if FTS_PSENSOR_EN
     fts_proximity_exit(ts_data);
 #endif

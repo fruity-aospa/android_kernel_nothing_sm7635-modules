@@ -102,6 +102,7 @@
 #define FTS_REG_GLOVE_MODE_EN               0xC0
 #define FTS_REG_COVER_MODE_EN               0xC1
 #define FTS_REG_EARPHONE_MODE_EN            0xC3
+#define FTS_REG_POCKET_MODE                 0xCE
 #define FTS_REG_GESTURE_EN                  0xD0
 #define FTS_REG_GESTURE_OUTPUT_ADDRESS      0xD3
 #define FTS_REG_PANEL_ID                    0xE3
@@ -112,7 +113,8 @@
 #define FTS_REG_FOD_DATA                    0xE1
 #define FTS_REG_TPINFO                      0x96
 #define FTS_REG_TPCFG                       0x9D
-#define FTS_REG_POCKET_MODE                 0x9A
+#define FTS_REG_PALM_TO_SLEEP_EN            0x9A
+#define FTS_REG_PALM_TO_SLEEP_STATUS        0x9B
 #define FTS_REG_EDGE_MODE_EN                0x8C
 #define FTS_REG_GAME_MODE_EN                0x99
 #define FTS_REG_DIFF_MODE_EN                0x9E

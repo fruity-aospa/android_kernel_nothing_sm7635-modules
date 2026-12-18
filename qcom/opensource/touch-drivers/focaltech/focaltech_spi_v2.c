@@ -517,6 +517,11 @@ static int fts_ts_probe(struct spi_device *spi)
         FTS_ERROR("Touch Screen(SPI BUS) driver probe fail");
         spi_set_drvdata(spi, NULL);
         kfree_safe(ts_data);
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+#ifdef BUILD_SMT
+        errcode_tp = 0x702002;
+#endif
+#endif
         return ret;
     }
 
@@ -625,6 +630,11 @@ static int __init fts_ts_spi_init(void)
     ret = spi_register_driver(&fts_ts_spi_driver);
     if ( ret < 0 ) {
         FTS_ERROR("Focaltech touch screen driver init failed!");
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+#ifdef BUILD_SMT
+        errcode_tp = 0x702001;
+#endif
+#endif
     }
     FTS_FUNC_EXIT();
     return ret;

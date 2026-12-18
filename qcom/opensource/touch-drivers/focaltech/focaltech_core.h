@@ -272,6 +272,7 @@ struct fts_ts_data {
     u8 gesture_bmode;       /*gesture buffer mode*/
     bool single_tap_enabled;
     bool single_tap_pressed;
+    bool palm_to_sleep_support;
 
     int fod_fp_down;
     int fp_down_report;
@@ -390,6 +391,12 @@ int fts_fod_readdata(struct fts_ts_data *ts_data);
 void fts_fod_report_key(struct fts_ts_data *ts_data);
 #endif
 
+/* palm to sleep */
+void fts_palm_to_sleep_report_key(struct fts_ts_data *ts_data);
+ssize_t fts_proc_palm_to_sleep_support_write(struct file *filp, const char __user *buff,
+        size_t count, loff_t *pos);
+int fts_proc_palm_to_sleep_support_read(struct seq_file *s, void *unused);
+
 /* Apk and functions */
 int fts_create_apk_debug_channel(struct fts_ts_data *);
 void fts_release_apk_debug_channel(struct fts_ts_data *);
@@ -409,6 +416,10 @@ bool fts_esdcheck_is_running(struct fts_ts_data *ts_data);
 
 
 /* Host test */
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+int fts_test_init(struct fts_ts_data *ts_data);
+int fts_test_exit(struct fts_ts_data *ts_data);
+#endif
 
 /* Point Report Check*/
 int fts_point_report_check_init(struct fts_ts_data *ts_data);
@@ -461,4 +472,9 @@ int fts_fwdbg_recovery(struct fts_ts_data *ts_data);
 //int fts_fhp_init(struct fts_ts_data *ts_data);
 //void fts_fhp_exit(struct fts_ts_data *ts_data);
 //int fts_fhp_irq_handler(struct fts_ts_data *ts_data);
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+#ifdef BUILD_SMT
+extern unsigned long errcode_tp;
+#endif //BUILD_SMT
+#endif
 #endif /* __LINUX_FOCALTECH_CORE_H__ */
