@@ -25,6 +25,8 @@
 #include <dt-bindings/msm-camera.h>
 #include "cam_cpas_hw_intf.h"
 
+extern void cam_nt_mipi_err(uint32_t irq_status, uint32_t phy_sel);
+
 /* Timeout value in msec */
 #define TFE_CSID_TIMEOUT                               1000
 
@@ -4531,6 +4533,12 @@ handle_fatal_error:
 	if (csid_hw->irq_debug_cnt >= CAM_TFE_CSID_IRQ_SOF_DEBUG_CNT_MAX) {
 		cam_tfe_csid_sof_irq_debug(csid_hw, &sof_irq_debug_en);
 		csid_hw->irq_debug_cnt = 0;
+	}
+
+	if (is_error_irq)
+	{
+		CAM_WARN(CAM_ISP,"call cam_nt_mipi_err");
+		cam_nt_mipi_err(irq_status[TFE_CSID_IRQ_REG_RX], csid_hw->csi2_rx_cfg.phy_sel);
 	}
 
 	CAM_DBG(CAM_ISP, "IRQ Handling exit");

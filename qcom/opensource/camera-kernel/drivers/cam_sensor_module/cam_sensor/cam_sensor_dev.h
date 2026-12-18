@@ -154,16 +154,11 @@ struct cam_sensor_ctrl_t {
 	bool                           stream_off_after_eof;
 	bool                           is_res_info_updated;
 	bool                           hw_no_ops;
-};
-
-struct cam_nt_i2c_info {
-	uint16_t   slave_addr;
-	uint16_t   is_write;
-	uint32_t   reg_addr;
-	uint32_t   reg_data;
-	uint32_t   reg_addr_type;
-	uint32_t   reg_data_type;
-	uint16_t   status;
+	uint32_t    extern_slave_addr;
+	uint32_t    extern_reg_addr;
+	uint32_t    extern_expected_data;
+	uint8_t     extern_data_type;
+	uint8_t     extern_addr_type;
 };
 
 /**

@@ -1502,13 +1502,9 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			goto end;
 		}
 
-		// xft add for new_feature tele ois read more than one reg
-		// add func cam_ois_i2c_read_data @{
-		// rc = cam_sensor_i2c_read_data(
 		rc = cam_ois_i2c_read_data(
 			&i2c_read_settings,
 			&o_ctrl->io_master_info);
-		// @}
 		if (rc < 0) {
 			CAM_ERR(CAM_OIS, "cannot read data rc: %d", rc);
 			delete_request(&i2c_read_settings);
@@ -1839,8 +1835,6 @@ release_mutex:
 	return rc;
 }
 
-// xft add for new_feature tele ois read more than one reg
-// add func cam_ois_i2c_read_data @{
 int32_t cam_ois_i2c_read_data(
 	struct i2c_settings_array *i2c_settings,
 	struct camera_io_master *io_master_info)
@@ -1934,4 +1928,3 @@ int32_t cam_ois_i2c_read_data(
 
 	return rc;
 }
-// @}
