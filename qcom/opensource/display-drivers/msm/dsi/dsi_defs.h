@@ -306,8 +306,19 @@ enum dsi_cmd_set_type {
 	DSI_CMD_SET_120HZ,
 	DSI_CMD_SET_90HZ,
 	DSI_CMD_SET_60HZ,
+	DSI_CMD_SET_120HZ_COMPAT,
+	DSI_CMD_SET_90HZ_COMPAT,
+	DSI_CMD_SET_60HZ_COMPAT,
 	DSI_CMD_SET_30HZ,
+	DSI_CMD_SET_30HZ_GEAR0,
+	DSI_CMD_SET_30HZ_GEAR1,
+	DSI_CMD_SET_30HZ_GEAR2,
+	DSI_CMD_SET_30HZ_GEAR3,
 	DSI_CMD_EXIT_30HZ,
+	DSI_CMD_SET_OSC_ONE,
+	DSI_CMD_SET_OSC_TWO,
+	DSI_CMD_SET_VDC_ON,
+	DSI_CMD_SET_VDC_OFF,
 	DSI_CMD_SET_MAX
 };
 
@@ -548,6 +559,8 @@ struct dsi_host_common_cfg {
 	u32 dma_sched_window;
 	u32 vpadding;
 	bool line_insertion_enable;
+	bool null_insertion_enabled;
+	u32 null_insertion_wc;
 };
 
 /**

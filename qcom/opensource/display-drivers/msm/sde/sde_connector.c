@@ -35,7 +35,13 @@ int panel_feature_node_exist = 0;
 struct sde_connector *panel_feature_sde_conn;
 unsigned long fp_status = 0;
 EXPORT_SYMBOL(fp_status);
+static unsigned int display_panel_id = 0x00;
 #endif
+extern struct dsi_panel *nt_panel;
+extern void dsi_panel_switch_osc_freq(struct dsi_panel *panel, int osc_flag);
+unsigned long osc_freq_state = 0;
+EXPORT_SYMBOL(osc_freq_state);
+extern bool osc_enabled;
 
 /* Autorefresh will occur after FRAME_CNT frames. Large values are unlikely */
 #define AUTOREFRESH_MAX_FRAME_CNT 6
@@ -151,7 +157,7 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 	}
 
 	if (c_conn) {
-		schedule_work(&c_conn->set_brightness_work);
+		queue_work(system_highpri_wq, &c_conn->set_brightness_work);
 		return 0;
 	}
 
@@ -276,7 +282,6 @@ static int sde_backlight_setup(struct sde_connector *c_conn,
 	props.power = FB_BLANK_UNBLANK;
 	props.max_brightness = bl_config->brightness_max_level;
 	props.brightness = bl_config->brightness_max_level * 4 / 10;
-
 	snprintf(bl_node_name, BL_NODE_NAME_SIZE, "panel%u-backlight",
 							display_count);
 	c_conn->bl_device = backlight_device_register(bl_node_name, dev->dev, c_conn,
@@ -304,10 +309,8 @@ static int sde_backlight_setup(struct sde_connector *c_conn,
 				    PTR_ERR(c_conn->cdev));
 		c_conn->cdev = NULL;
 	}
-
 	SDE_INFO("set panel_feature_sde_conn in sde_backlight_setup\n");
 	panel_feature_sde_conn = c_conn;
-
 done:
 	display_count++;
 
@@ -1049,11 +1052,14 @@ static void _sde_connector_update_fps_gamma(struct dsi_display *display)
 	if (display->config.panel_mode == DSI_OP_VIDEO_MODE) {
 		if(display->panel->cur_mode->timing.refresh_rate == 30)
 			return;
+		mutex_lock(&display->panel->panel_lock);
 		send_refreshrate_cmd(display->panel, display->panel->cur_mode->timing.refresh_rate);
+		mutex_unlock(&display->panel->panel_lock);
 		DSI_INFO("set refreshrate refresh_rate=%d\n", display->panel->cur_mode->timing.refresh_rate);
 	}
 	return;
 }
+
 static int _sde_connector_update_finger_hbm_status(
 				struct sde_connector *c_conn)
 {
@@ -1254,7 +1260,6 @@ int sde_connector_prepare_commit(struct drm_connector *connector)
 	}
 
 	if (c_conn->connector_type == DRM_MODE_CONNECTOR_DSI) {
-		//only dsi panel need open hbm
 		rc = _sde_connector_update_finger_hbm_status(c_conn);
 		if (rc) {
 			SDE_ERROR("update hbm status failed\n");
@@ -1335,6 +1340,11 @@ void sde_connector_helper_bridge_post_disable(struct drm_connector *connector)
 	c_conn->panel_dead = false;
 }
 
+
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+extern unsigned long fp_status;
+#endif
+
 void sde_connector_helper_bridge_enable(struct drm_connector *connector)
 {
 	struct sde_connector *c_conn = NULL;
@@ -1365,7 +1375,13 @@ void sde_connector_helper_bridge_enable(struct drm_connector *connector)
 	if (!sde_in_trusted_vm(sde_kms) && c_conn->bl_device && !display->poms_pending) {
 		c_conn->bl_device->props.power = FB_BLANK_UNBLANK;
 		c_conn->bl_device->props.state &= ~BL_CORE_FBBLANK;
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+		if(!fp_status){
+			backlight_update_status(c_conn->bl_device);
+		}
+#else
 		backlight_update_status(c_conn->bl_device);
+#endif
 	}
 }
 
@@ -2890,10 +2906,17 @@ static ssize_t panel_id1_show(struct kobject *kobj, struct kobj_attribute *attr,
 	const char *read_id_cmd = "0x01 0x06 0x01 0x00 0x01 0x00 0x00 0x01 0xDA";
 	struct sde_connector *sde_conn = panel_feature_sde_conn;
 	int code_len = 44;
+	u8 panel_id;
 
-	nt_rx_cmd(sde_conn, read_id_cmd, code_len);
+	panel_id = (display_panel_id >> 16) & 0xFF;
 
-	return sprintf(buf, "%.2x\n", sde_conn->cmd_rx_buf[0]);
+	if (0x00 == panel_id) {
+		nt_rx_cmd(sde_conn, read_id_cmd, code_len);
+		panel_id = sde_conn->cmd_rx_buf[0];
+		display_panel_id |= (panel_id << 16);
+	}
+
+	return sprintf(buf, "%.2x\n", panel_id);
 }
 
 static ssize_t panel_id2_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
@@ -2901,10 +2924,17 @@ static ssize_t panel_id2_show(struct kobject *kobj, struct kobj_attribute *attr,
 	const char *read_id_cmd = "0x01 0x06 0x01 0x00 0x01 0x00 0x00 0x01 0xDB";
 	struct sde_connector *sde_conn = panel_feature_sde_conn;
 	int code_len = 44;
+	u8 panel_id;
 
-	nt_rx_cmd(sde_conn, read_id_cmd, code_len);
+	panel_id = (display_panel_id >> 8) & 0xFF;
 
-	return sprintf(buf, "%.2x\n", sde_conn->cmd_rx_buf[0]);
+	if (0x00 == panel_id) {
+		nt_rx_cmd(sde_conn, read_id_cmd, code_len);
+		panel_id = sde_conn->cmd_rx_buf[0];
+		display_panel_id |= (panel_id << 8);
+	}
+
+	return sprintf(buf, "%.2x\n", panel_id);
 }
 
 static ssize_t panel_id3_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
@@ -2912,10 +2942,80 @@ static ssize_t panel_id3_show(struct kobject *kobj, struct kobj_attribute *attr,
 	const char *read_id_cmd = "0x01 0x06 0x01 0x00 0x01 0x00 0x00 0x01 0xDC";
 	struct sde_connector *sde_conn = panel_feature_sde_conn;
 	int code_len = 44;
+	u8 panel_id;
 
+	panel_id = display_panel_id & 0xFF;
+
+	if (0x00 == panel_id) {
+		nt_rx_cmd(sde_conn, read_id_cmd, code_len);
+		panel_id = sde_conn->cmd_rx_buf[0];
+		display_panel_id |= panel_id;
+	}
+
+	return sprintf(buf, "%.2x\n", panel_id);
+}
+
+static unsigned int read_num, read_reg;
+static ssize_t lcm_debug_store(struct kobject *kobj,
+	struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	char flag = 'r';
+	char str_buf[256];
+	char buffer[512] = "0x39 0x01 0x00 0x00 0x00 0x00 ";
+	char *str = NULL, *token = NULL, *write_id_cmd = NULL;
+	const char *delim = ",";
+	int code_len = 44;
+	struct sde_connector *sde_conn = panel_feature_sde_conn;
+
+	strcpy(str_buf, buf);
+	str = str_buf;
+	token = strsep(&str, delim);
+	sscanf(token, "%c", &flag);
+	if ('r' == flag) {
+		token = strsep(&str, " ");
+		sscanf(token, "%x", &read_num);
+		token = strsep(&str, "\0");
+		sscanf(token, "%x", &read_reg);
+	} else if ('w' == flag) {
+		strcat(buffer, str);
+		write_id_cmd = buffer;
+		code_len = strlen(write_id_cmd);
+		nt_tx_cmd(sde_conn, write_id_cmd, code_len);
+	}
+
+	return count;
+}
+
+static ssize_t lcm_debug_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	char *read_id_cmd = NULL, *last_space = NULL, *last_element = NULL, *second_last = NULL;
+	char buffer[] = "0x02 0x06 0x01 0x00 0x01 0x00 0x00 0x0F 0x0F";
+	char high_str[3], low_str[3], readback_len[3];
+	struct sde_connector *sde_conn = panel_feature_sde_conn;
+	int code_len = 44, i = 0, length = 0, index = 0;
+
+	last_space = strrchr(buffer, ' ');
+	second_last = last_space - 5;
+	sprintf(high_str, "%02X", read_num);
+	sprintf(low_str, "%02X", read_reg);
+	sprintf(readback_len, "%02X", read_num);
+	second_last[4] = high_str[1];
+	second_last[2] = 'x';
+	last_element = last_space + 1;
+	last_element[2] = low_str[0];
+	last_element[3] = low_str[1];
+	buffer[2] = readback_len[0];
+	buffer[3] = readback_len[1];
+	read_id_cmd = buffer;
 	nt_rx_cmd(sde_conn, read_id_cmd, code_len);
 
-	return sprintf(buf, "%.2x\n", sde_conn->cmd_rx_buf[0]);
+	for(i=0; i<read_num; i++) {
+		length = sprintf(buf + index, "%.2x ", sde_conn->cmd_rx_buf[i]);
+		index += length;
+	}
+	strcat(buf, "\n");
+
+	return index + 1;
 }
 
 static ssize_t store_fp_status(struct kobject *kobj,struct kobj_attribute *attr,const char *buf, size_t size)
@@ -2942,6 +3042,22 @@ static ssize_t show_fp_status(struct kobject *kobj, struct kobj_attribute *attr,
 	return sprintf(buf, "%d\n", fp_status);
 }
 
+#if IS_ENABLED(CONFIG_NOTHING_IS_SUPERCONTRA)
+static ssize_t show_brightnessid(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	u16 brightnss = 0;
+
+	const char *read_id_cmd = "0x02 0x06 0x01 0x00 0x01 0x00 0x00 0x01 0x52";
+	struct sde_connector *sde_conn = panel_feature_sde_conn;
+	int code_len = 44;
+
+	nt_rx_cmd(sde_conn, read_id_cmd, code_len);
+
+	brightnss = (sde_conn->cmd_rx_buf[0] << 8) | sde_conn->cmd_rx_buf[1];
+
+	return sprintf(buf, "%d\n", brightnss);
+}
+#else
 static ssize_t show_brightnessid(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
 {
 	u16 brightnss = 0;
@@ -2956,12 +3072,65 @@ static ssize_t show_brightnessid(struct kobject *kobj, struct kobj_attribute *at
 
 	return sprintf(buf, "%d\n", brightnss);
 }
+#endif
+
+#if IS_ENABLED(CONFIG_NOTHING_IS_SUPERCONTRA)
+static ssize_t osc_freq_store(struct kobject *kobj,struct kobj_attribute *attr,const char *buf, size_t size)
+{
+	int rc = 0;
+	int retry = 10;
+
+	SDE_INFO("[LCM] osc frequency using %d mode, osc_enabled: %d\n", osc_freq_state, osc_enabled);
+
+	if (nt_panel->panel_initialized && osc_enabled) {
+		goto write_direct;
+	}
+
+	if (!nt_panel->panel_initialized || !osc_enabled) {
+		SDE_INFO("osc_freq: waiting for panel init...\n");
+
+		while ((retry--) > 0) {
+			if (nt_panel->panel_initialized && nt_panel->bl_config.bl_level) {
+				SDE_INFO("osc_freq: panel init done, proceed\n");
+				goto write_direct;
+			}
+			msleep(50);
+		}
+
+		SDE_INFO("osc_freq: panel init timeout\n");
+		return size;
+	}
+
+write_direct:
+	rc = kstrtoul(buf, 0, &osc_freq_state);
+
+	if (osc_freq_state) {
+		dsi_panel_switch_osc_freq(nt_panel, 1);
+	} else {
+		dsi_panel_switch_osc_freq(nt_panel, 0);
+	}
+
+	return size;
+}
+
+static ssize_t osc_freq_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	int count = 0;
+	SDE_INFO("[LCM] osc frequency using %d mode\n", osc_freq_state);
+	count = sprintf(buf, "%d\n", osc_freq_state);
+	return count;
+}
+#endif
 
 static struct kobj_attribute panel_id1_attribute = __ATTR(panel_id1, S_IRUGO | S_IWUSR, panel_id1_show, NULL);
 static struct kobj_attribute panel_id2_attribute = __ATTR(panel_id2, S_IRUGO | S_IWUSR, panel_id2_show, NULL);
 static struct kobj_attribute panel_id3_attribute = __ATTR(panel_id3, S_IRUGO | S_IWUSR, panel_id3_show, NULL);
 static struct kobj_attribute fp_status_attribute = __ATTR(fp_status, S_IRUGO | S_IWUSR, show_fp_status, store_fp_status);
+static struct kobj_attribute lcm_debug_attribute = __ATTR(lcm_debug, S_IRUGO | S_IWUSR, lcm_debug_show, lcm_debug_store);
 static struct kobj_attribute brightnessid_attribute = __ATTR(brightnessid, S_IRUGO | S_IWUSR, show_brightnessid, NULL);
+#if IS_ENABLED(CONFIG_NOTHING_IS_SUPERCONTRA)
+static struct kobj_attribute osc_freq_attr = __ATTR(osc_freq, S_IRUGO | S_IWUSR, osc_freq_show, osc_freq_store);
+#endif
 
 static struct attribute *panel_feature_attributes[] = {
 	&panel_id1_attribute.attr,
@@ -2969,6 +3138,10 @@ static struct attribute *panel_feature_attributes[] = {
 	&panel_id3_attribute.attr,
 	&fp_status_attribute.attr,
 	&brightnessid_attribute.attr,
+	&lcm_debug_attribute.attr,
+#if IS_ENABLED(CONFIG_NOTHING_IS_SUPERCONTRA)
+	&osc_freq_attr.attr,
+#endif
 	NULL,
 };
 
@@ -3042,12 +3215,10 @@ static int sde_connector_init_debugfs(struct drm_connector *connector)
 #endif /* CONFIG_DEBUG_FS */
 
 int nt_is_panel_detected(void);
-
 static int sde_connector_late_register(struct drm_connector *connector)
 {
 	pr_err("sde_connector_late_register enter!\n");
 
-	/*add nt_is_panel_detected() to differ whether panel name is correct. */
 	if (!panel_feature_node_exist && nt_is_panel_detected()) {
 		k_obj = kobject_create_and_add("panel_feature", NULL);
 		if (sysfs_create_group(k_obj, &panel_feature_attr_group))
@@ -3944,7 +4115,6 @@ struct drm_connector *sde_connector_init(struct drm_device *dev,
 
 	INIT_DELAYED_WORK(&c_conn->status_work,
 			sde_connector_check_status_work);
-
 	INIT_WORK(&c_conn->set_brightness_work, sde_connector_set_brightness_work);
 
 	return &c_conn->base;

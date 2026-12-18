@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * Copyright (c) 2014-2021, The Linux Foundation. All rights reserved.
  * Copyright (C) 2013 Red Hat
  * Author: Rob Clark <robdclark@gmail.com>
@@ -6326,6 +6326,9 @@ struct drm_encoder *sde_encoder_init(struct drm_device *dev, struct msm_display_
 			sde_encoder_esd_trigger_work_handler);
 
 	memcpy(&sde_enc->disp_info, disp_info, sizeof(*disp_info));
+
+	init_waitqueue_head(&sde_enc->wait_queue);
+	atomic_set(&sde_enc->vid_wait_vsync_cnt, 0);
 
 	SDE_DEBUG_ENC(sde_enc, "created\n");
 

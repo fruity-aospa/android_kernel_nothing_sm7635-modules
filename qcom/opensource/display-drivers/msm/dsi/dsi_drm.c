@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
  */
 
@@ -24,6 +24,8 @@
 #define DEFAULT_PANEL_JITTER_DENOMINATOR	1
 #define DEFAULT_PANEL_JITTER_ARRAY_SIZE		2
 #define DEFAULT_PANEL_PREFILL_LINES	25
+bool osc_enabled;
+EXPORT_SYMBOL(osc_enabled);
 
 static struct dsi_display_mode_priv_info default_priv_info = {
 	.panel_jitter_numer = DEFAULT_PANEL_JITTER_NUMERATOR,
@@ -182,10 +184,15 @@ static int dsi_bridge_attach(struct drm_bridge *bridge,
 
 }
 
+static bool is_first_boot = true;
+extern ssize_t nt_rx_cmd(struct sde_connector *c_conn, const char *buf, size_t count);
 static void dsi_bridge_pre_enable(struct drm_bridge *bridge)
 {
 	int rc = 0;
 	struct dsi_bridge *c_bridge = to_dsi_bridge(bridge);
+	char buffer[] = "0x01 0x06 0x01 0x00 0x01 0x00 0x00 0x01 0xDB";
+	int code_len = 44;
+	struct sde_connector *c_conn = NULL;
 
 	if (!bridge) {
 		DSI_ERR("Invalid params\n");
@@ -215,6 +222,7 @@ static void dsi_bridge_pre_enable(struct drm_bridge *bridge)
 		DSI_DEBUG("[%d] seamless pre-enable\n", c_bridge->id);
 		return;
 	}
+	DSI_INFO("%s+\n", __func__);
 
 	SDE_ATRACE_BEGIN("dsi_display_prepare");
 	rc = dsi_display_prepare(c_bridge->display);
@@ -234,11 +242,22 @@ static void dsi_bridge_pre_enable(struct drm_bridge *bridge)
 		(void)dsi_display_unprepare(c_bridge->display);
 	}
 	SDE_ATRACE_END("dsi_display_enable");
+	DSI_INFO("%s-\n", __func__);
 
 	rc = dsi_display_splash_res_cleanup(c_bridge->display);
 	if (rc)
 		DSI_ERR("Continuous splash pipeline cleanup failed, rc=%d\n",
 									rc);
+
+	c_conn = to_sde_connector(c_bridge->display->drm_conn);
+
+	if (is_first_boot) {
+		nt_rx_cmd(c_conn, buffer, code_len);
+		c_bridge->display->panel->panel_batch_id = c_conn->cmd_rx_buf[0];
+		DSI_INFO("read back panel_batch_id = %02x\n", c_bridge->display->panel->panel_batch_id);
+		is_first_boot = false;
+	}
+
 }
 
 static void dsi_bridge_enable(struct drm_bridge *bridge)
@@ -265,6 +284,10 @@ static void dsi_bridge_enable(struct drm_bridge *bridge)
 		DSI_ERR("[%d] DSI display post enabled failed, rc=%d\n",
 		       c_bridge->id, rc);
 
+	if (2513101 == display->panel->panel_version) {
+		osc_enabled = true;
+	}
+
 	if (display)
 		display->enabled = true;
 
@@ -290,6 +313,10 @@ static void dsi_bridge_disable(struct drm_bridge *bridge)
 		return;
 	}
 	display = c_bridge->display;
+
+	if (2513101 == display->panel->panel_version) {
+		osc_enabled = false;
+	}
 
 	if (display)
 		display->enabled = false;
@@ -326,6 +353,7 @@ static void dsi_bridge_post_disable(struct drm_bridge *bridge)
 	}
 
 	display = c_bridge->display;
+	DSI_INFO("%s+\n", __func__);
 
 	SDE_ATRACE_BEGIN("dsi_bridge_post_disable");
 	SDE_ATRACE_BEGIN("dsi_display_disable");
@@ -349,6 +377,7 @@ static void dsi_bridge_post_disable(struct drm_bridge *bridge)
 		return;
 	}
 	SDE_ATRACE_END("dsi_bridge_post_disable");
+	DSI_INFO("%s-\n", __func__);
 }
 
 static void dsi_bridge_mode_set(struct drm_bridge *bridge,
@@ -437,14 +466,6 @@ static bool _dsi_bridge_mode_validate_and_fixup(struct drm_bridge *bridge,
 		return rc;
 	}
 
-	/*
-	 * DMS Flag if set during active changed condition cannot be
-	 * treated as seamless. Hence, removing DMS flag in such cases.
-	 */
-	if ((adj_mode->dsi_mode_flags & DSI_MODE_FLAG_DMS) &&
-			crtc_state->active_changed)
-		adj_mode->dsi_mode_flags &= ~DSI_MODE_FLAG_DMS;
-
 	/* No DMS/VRR when drm pipeline is changing */
 	if (!dsi_display_mode_match(&cur_dsi_mode, adj_mode,
 		DSI_MODE_MATCH_FULL_TIMINGS) &&
@@ -462,6 +483,17 @@ static bool _dsi_bridge_mode_validate_and_fixup(struct drm_bridge *bridge,
 			adj_mode->timing.refresh_rate,
 			adj_mode->pixel_clk_khz,
 			adj_mode->panel_mode_caps);
+	}
+
+	/*
+	 * DMS Flag if set during active changed condition cannot be
+	 * treated as seamless. Hence, removing DMS flag in such cases.
+	 */
+	if ((adj_mode->dsi_mode_flags & DSI_MODE_FLAG_DMS) &&
+			crtc_state->active_changed) {
+		DSI_INFO("removing DMS flag splash:%d flags:0x%x\n",
+				display->is_cont_splash_enabled, adj_mode->dsi_mode_flags);
+		adj_mode->dsi_mode_flags &= ~DSI_MODE_FLAG_DMS;
 	}
 
 	if (!dsi_display_mode_match(&cur_dsi_mode, adj_mode,

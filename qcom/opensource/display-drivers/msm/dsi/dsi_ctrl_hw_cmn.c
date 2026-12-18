@@ -658,10 +658,10 @@ void dsi_ctrl_hw_cmn_setup_cmd_stream(struct dsi_ctrl_hw *ctrl,
 	DSI_W32(ctrl, DSI_COMMAND_MODE_MDP_STREAM0_TOTAL, stream_total);
 	DSI_W32(ctrl, DSI_COMMAND_MODE_MDP_STREAM1_TOTAL, stream_total);
 
-	if (ctrl->null_insertion_enabled) {
+	if (cfg->null_insertion_enabled) {
 		/* enable null packet insertion */
 		data = (vc_id << 1);
-		data |= 0 << 16;
+		data |= cfg->null_insertion_wc << 16;
 		data |= 0x1;
 		DSI_W32(ctrl, DSI_COMMAND_MODE_NULL_INSERTION_CTRL, data);
 	}
@@ -724,6 +724,17 @@ void dsi_ctrl_hw_cmn_video_engine_setup(struct dsi_ctrl_hw *ctrl,
 	DSI_W32(ctrl, DSI_VIDEO_MODE_DATA_CTRL, reg);
 	/* Disable Timing double buffering */
 	DSI_W32(ctrl, DSI_DSI_TIMING_DB_MODE, 0x0);
+	DSI_CTRL_HW_ERR(ctrl, "NULL insertion : %d, WC : %d\n",
+			common_cfg->null_insertion_enabled,
+			common_cfg->null_insertion_wc);
+
+	if (common_cfg->null_insertion_enabled) {
+		/* enable null packet insertion */
+		reg = 0;
+		reg |= common_cfg->null_insertion_wc << 16;
+		reg |= 0x1;
+		DSI_W32(ctrl, DSI_COMMAND_MODE_NULL_INSERTION_CTRL, reg);
+	}
 
 	DSI_CTRL_HW_DBG(ctrl, "Video engine setup done\n");
 }
@@ -750,7 +761,7 @@ void dsi_ctrl_hw_cmn_cmd_engine_setup(struct dsi_ctrl_hw *ctrl,
 	reg |= cmd_mode_format_map[common_cfg->dst_format];
 	DSI_W32(ctrl, DSI_COMMAND_MODE_MDP_CTRL, reg);
 
-	if (!cfg->mdp_idle_ctrl_en) {
+	if (!cfg->mdp_idle_ctrl_en && !common_cfg->null_insertion_enabled) {
 		reg = DSI_R32(ctrl, DSI_COMMAND_MODE_MDP_CTRL2);
 		reg |= BIT(16);
 		DSI_W32(ctrl, DSI_COMMAND_MODE_MDP_CTRL2, reg);

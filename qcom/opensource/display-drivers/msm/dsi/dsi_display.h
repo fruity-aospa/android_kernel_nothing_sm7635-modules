@@ -15,6 +15,7 @@
 #include <linux/ktime.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_bridge.h>
+#include <linux/errcode.h>
 
 #include "msm_drv.h"
 #include "dsi_defs.h"
@@ -311,6 +312,8 @@ struct dsi_display {
 
 	struct wakeup_source *wk_lock;
 	bool dsi_stay_awake;
+	bool send_fps_cmd_pending;
+	u32 wait_timeout_us;
 };
 
 int dsi_display_dev_probe(struct platform_device *pdev);

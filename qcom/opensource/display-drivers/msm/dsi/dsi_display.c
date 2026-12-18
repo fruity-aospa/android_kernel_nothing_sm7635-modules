@@ -38,9 +38,28 @@
 #define DSI_CLOCK_BITRATE_RADIX 10
 #define MAX_TE_SOURCE_ID  2
 
+#define UNDEFINED_MODE -1
 #define SEC_PANEL_NAME_MAX_LEN  256
 
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+#ifdef BUILD_SMT
+void set_errorcode_value(unsigned long *code_type, LCM_ERROR_TYPE err)
+{
+	if (!code_type)
+		return;
+	if (err >= LCM_ERR_MAX)
+		return;
+	*code_type |= 0x01UL << err;
+}
+EXPORT_SYMBOL(set_errorcode_value);
+#endif
+#endif
+
 extern unsigned long fp_status;
+
+#if (IS_ENABLED(CONFIG_NOTHING_IS_FROGGER) || IS_ENABLED(CONFIG_NOTHING_IS_SUPERCONTRA))
+extern char panel_name_find[128];
+#endif
 
 u8 dbgfs_tx_cmd_buf[SZ_4K];
 static char dsi_display_primary[MAX_CMDLINE_PARAM_LEN];
@@ -237,7 +256,10 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	u32 bl_scale, bl_scale_sv;
 	u64 bl_temp;
 	int rc = 0;
-	//uint64_t lp;
+	int aod_level = 2;
+
+	uint64_t lp;
+
 
 	if (dsi_display == NULL || dsi_display->panel == NULL)
 		return -EINVAL;
@@ -276,24 +298,72 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	DSI_DEBUG("bl_scale = %u, bl_scale_sv = %u, bl_lvl = %u\n",
 		bl_scale, bl_scale_sv, (u32)bl_temp);
 
-	//lp = sde_connector_get_lp(connector);
-	//if (lp == SDE_MODE_DPMS_LP1){
+	DSI_INFO("%s bl_lvl=%u\n", __func__, (u32)bl_temp);
+
 	if (30 == panel->cur_mode->timing.refresh_rate && panel->update_init_gamma) {
-		if (!strcmp(panel->name, "rm69220 amoled vid mode dsi visionox panel with DSC")) {
-			if (bl_temp >= 1000)
+		if (2411101 == panel->panel_version) {
+			if (bl_temp >= 1000) {
 				bl_temp = 4094;
-			else if (bl_temp >= 700)
+				aod_level = 3;
+			} else if (bl_temp >= 700) {
 				bl_temp = 2047;
-			else
+				aod_level = 2;
+			} else {
 				bl_temp = 341;
-		} else if (!strcmp(panel->name, "rm69220 amoled vid mode dsi BOE panel with DSC")) {
-			if (bl_temp >= 1000)
+				aod_level = 1;
+			}
+		} else if (2411102 == panel->panel_version) {
+			if (bl_temp >= 1000) {
 				bl_temp = 4095;
-			else if (bl_temp >= 700)
+				aod_level = 3;
+			} else if (bl_temp >= 700) {
 				bl_temp = 2862;
-			else
+				aod_level = 2;
+			} else {
 				bl_temp = 3;
+				aod_level = 1;
+			}
+		} else if (2511101 == panel->panel_version) {
+			if (bl_temp >= 1000) {
+				bl_temp = 4095;
+				aod_level = 3;
+			} else if (bl_temp >= 700) {
+				bl_temp = 2048;
+				aod_level = 2;
+			} else {
+				bl_temp = 341;
+				aod_level = 1;
+			}
+		} else if (2511102 == panel->panel_version) {
+			if (bl_temp >= 1000) {
+				bl_temp = 4080;
+				aod_level = 3;
+			} else if (bl_temp >= 700) {
+				bl_temp = 3515;
+				aod_level = 2;
+			} else {
+				bl_temp = 2837;
+				aod_level = 1;
+			}
 		}
+		DSI_INFO("[enter aod]brightness: %d, aod_level: %d\n", bl_temp, aod_level);
+	}
+
+	lp = sde_connector_get_lp(connector);
+	if (lp == SDE_MODE_DPMS_LP1) {
+		if (2513101 == panel->panel_version) {
+			if (bl_temp >= 1000) {
+				bl_temp = 716;
+				aod_level = 3;
+			} else if (bl_temp >= 700) {
+				bl_temp = 520;
+				aod_level = 2;
+			} else {
+				bl_temp = 233;
+				aod_level = 1;
+			}
+		}
+		DSI_INFO("[enter aod]brightness: %d, aod_level: %d\n", bl_temp, aod_level);
 	}
 
 	rc = dsi_panel_set_backlight(panel, (u32)bl_temp);
@@ -839,6 +909,17 @@ static int dsi_display_read_status(struct dsi_display_ctrl *ctrl,
 		}
 
 		dsi_ctrl_transfer_unprepare(ctrl->ctrl, cmds[i].ctrl_flags);
+		if (2513101 == panel->panel_version) {
+			if (i == 0) {
+				dsi_panel_release_panel_lock(panel);
+				usleep_range(200*1000,210*1000);
+				dsi_panel_acquire_panel_lock(panel);
+				DSI_DEBUG("esd delay 200ms end\n");
+				if (!panel->panel_initialized) {
+					return 1;
+				}
+			}
+		}
 	}
 
 	return rc;
@@ -848,7 +929,8 @@ static int dsi_display_validate_status(struct dsi_display_ctrl *ctrl,
 		struct dsi_display *display)
 {
 	int rc = 0;
-
+	struct gpio_desc *desc;
+	int direction;
 	rc = dsi_display_read_status(ctrl, display);
 	if (rc <= 0) {
 		goto exit;
@@ -861,6 +943,16 @@ static int dsi_display_validate_status(struct dsi_display_ctrl *ctrl,
 		if (!rc) {
 			rc = -EINVAL;
 			goto exit;
+		}
+	}
+
+	if (2513101 == display->panel->panel_version) {
+		desc = gpio_to_desc(display->panel->panel_err_fg_gpio);
+		if (desc){
+			direction = gpiod_get_direction(desc);
+			if (direction == 0) {
+				rc = 0;
+			}
 		}
 	}
 
@@ -889,6 +981,11 @@ static int dsi_display_status_reg_read(struct dsi_display *display)
 	if (rc <= 0) {
 		DSI_ERR("[%s] read status failed on master,rc=%d\n",
 		       display->name, rc);
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+#ifdef BUILD_SMT
+		set_errorcode_value(&errcode_lcd, ESD_ERR);
+#endif
+#endif
 		goto done;
 	}
 
@@ -1272,6 +1369,12 @@ int dsi_display_cmd_receive(void *display, const char *cmd_buf,
 		return rc;
 	}
 
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+	cmd.msg.flags |= MIPI_DSI_MSG_USE_LPM;
+#endif
+#if IS_ENABLED(CONFIG_NOTHING_IS_SUPERCONTRA)
+	cmd.msg.flags |= MIPI_DSI_MSG_USE_LPM;
+#endif
 	cmd.msg.rx_buf = recv_buf;
 	cmd.msg.rx_len = recv_buf_len;
 	cmd.msg.flags |= MIPI_DSI_MSG_UNICAST_COMMAND;
@@ -1398,21 +1501,25 @@ int dsi_display_set_power(struct drm_connector *connector,
 
 	switch (power_mode) {
 	case SDE_MODE_DPMS_LP1:
-		/*send cmd when switch porch, do nothing here*/
-		//rc = dsi_panel_set_lp1(display->panel);
 		if (display->config.panel_mode == DSI_OP_VIDEO_MODE) {
-			send_refreshrate_cmd(display->panel, display->panel->cur_mode->timing.refresh_rate);
+			DSI_INFO("SDE_MODE_DPMS_LP1 enter\n");
+			mutex_lock(&display->panel->panel_lock);
+			if (2511101 == display->panel->panel_version || 2511102 == display->panel->panel_version){
+				display->panel->update_init_gamma = true;
+				if(display->panel->cur_mode->timing.refresh_rate != 30){
+					send_refreshrate_cmd(display->panel, display->panel->cur_mode->timing.refresh_rate);
+				}
+			}
+			if (2411101 == display->panel->panel_version || 2411102 == display->panel->panel_version){
+				send_refreshrate_cmd(display->panel, display->panel->cur_mode->timing.refresh_rate);
+			}
+			mutex_unlock(&display->panel->panel_lock);
 		}
 		break;
 	case SDE_MODE_DPMS_LP2:
 		rc = dsi_panel_set_lp2(display->panel);
 		break;
 	case SDE_MODE_DPMS_ON:
-		/*
-		if ((display->panel->power_mode == SDE_MODE_DPMS_LP1) ||
-			(display->panel->power_mode == SDE_MODE_DPMS_LP2))
-			rc = dsi_panel_set_nolp(display->panel);
-		*/
 		break;
 	case SDE_MODE_DPMS_OFF:
 	default:
@@ -6203,6 +6310,20 @@ int dsi_display_dev_probe(struct platform_device *pdev)
 	display->pdev = pdev;
 	display->boot_disp = boot_disp;
 
+	DSI_INFO("LCM name = %s\n", boot_disp->name);
+#if (IS_ENABLED(CONFIG_NOTHING_IS_FROGGER) || IS_ENABLED(CONFIG_NOTHING_IS_SUPERCONTRA))
+	if (!strcmp(boot_disp->name, "qcom,mdss_dsi_nt37706a_120hz_fhd_plus_dsc_vid_boe")
+		|| !strcmp(boot_disp->name, "qcom,mdss_dsi_nt37706a_120hz_fhd_plus_dsc_vid_vxn")) {
+		strcpy(panel_name_find, boot_disp->name);
+	}
+	if (!strcmp(boot_disp->name, "qcom,mdss_dsi_s6e8fc3x02_120hz_fhd_plus_dsc_vid_samsung")) {
+		strcpy(panel_name_find, boot_disp->name);
+	}
+	if (!strcmp(boot_disp->name, "qcom,mdss_dsi_sim_fhd_plus_dsc_vid")) {
+		strcpy(panel_name_find, "lcd_unknow");
+	}
+#endif
+
 	dsi_display_parse_cmdline_topology(display, index);
 
 	platform_set_drvdata(pdev, display);
@@ -8011,6 +8132,7 @@ int dsi_display_set_mode(struct dsi_display *display,
 	u64 diff_us = 0;
 	u32 pre_fps, period_us, sleep_us = 0;
 	bool aod_fps = false;
+	struct sde_encoder_virt *sde_enc = NULL;
 
 	if (!display || !mode || !display->panel) {
 		DSI_ERR("Invalid params\n");
@@ -8020,16 +8142,24 @@ int dsi_display_set_mode(struct dsi_display *display,
 	if ((mode->timing.refresh_rate == 30) &&
 		(display->panel->panel_initialized) &&
 		!display->panel->doze_recoverying) {
-		mutex_lock(&display->panel->panel_lock);
-		rc = dsi_panel_set_backlight(display->panel, (u32)0);
-		if (rc)
-			DSI_ERR("unable to set backlight\n");
-		mutex_unlock(&display->panel->panel_lock);
+		if (2511101 == display->panel->panel_version ||
+			2511102 == display->panel->panel_version) {
+			sde_connector_schedule_status_work(display->drm_conn, false);
+			display->panel->esd_config.esd_enabled = false;
+		}
+		if (2411101 == display->panel->panel_version || 2411102 == display->panel->panel_version){
+			mutex_lock(&display->panel->panel_lock);
+			rc = dsi_panel_set_backlight(display->panel, (u32)0);
+			if (rc)
+				DSI_ERR("unable to set backlight\n");
+			mutex_unlock(&display->panel->panel_lock);
+		}
 	}
 	if (display->panel->cur_mode) {
 		pre_fps = display->panel->cur_mode->timing.refresh_rate;
 	}
-	aod_fps = (mode->timing.refresh_rate == 30) || (pre_fps == 30);
+	if (2411101 == display->panel->panel_version || 2411102 == display->panel->panel_version)
+		aod_fps = (mode->timing.refresh_rate == 30) || (pre_fps == 30);
 
 	mutex_lock(&display->display_lock);
 
@@ -8075,32 +8205,51 @@ int dsi_display_set_mode(struct dsi_display *display,
 error:
 	mutex_unlock(&display->display_lock);
 	if (display->panel->panel_initialized) {
+		mutex_lock(&display->panel->panel_lock);
 		encoder = display->bridge->base.encoder;
 		if ((encoder != NULL) && (pre_fps != 0) && !aod_fps) {
+			sde_enc = to_sde_encoder_virt(encoder);
 			if (sde_encoder_get_vblank_timestamp(encoder, &last_vsync)) {
 				diff_us = DIV_ROUND_UP((ktime_get() - last_vsync), 1000);
 				period_us = DIV_ROUND_UP(1000000 ,pre_fps);
-				if (diff_us > 0 && diff_us < period_us && diff_us > period_us/3) {
+				if (diff_us > period_us) {
+					display->send_fps_cmd_pending = true;
+					display->wait_timeout_us = period_us + 2500;
+					atomic_set(&sde_enc->vid_wait_vsync_cnt, 1);
+					mutex_unlock(&display->panel->panel_lock);
+					goto skip;
+				} else if (diff_us > 0 && diff_us < period_us && diff_us > period_us/3) {
 					sleep_us = period_us - diff_us;
-					//DSI_INFO("diff_us=%llu, period_us=%d, sleep_us=%d\n", diff_us, period_us, sleep_us);
-					usleep_range(sleep_us, sleep_us + 100);
+					usleep_range(sleep_us, sleep_us + 20);
 				}
 			}
 		}
 		display->queue_cmd_waits = true;
 		send_refreshrate_cmd(display->panel, timing.refresh_rate);
 		display->queue_cmd_waits = false;
+		mutex_unlock(&display->panel->panel_lock);
+	}
+skip:
+	c_conn = to_sde_connector(display->drm_conn);
+	if (2411101 == display->panel->panel_version || 2411102 == display->panel->panel_version)
+	{
+		if ((timing.refresh_rate == 30) &&
+			(display->panel->panel_initialized) &&
+			!display->panel->doze_recoverying) {
+			sde_connector_schedule_status_work(display->drm_conn, false);
+			display->panel->doze_recoverying = true;
+			sde_connector_report_panel_dead(c_conn, true);
+		} else {
+			display->panel->doze_recoverying = false;
+		}
 	}
 
-	c_conn = to_sde_connector(display->drm_conn);
-	if ((timing.refresh_rate == 30) &&
-		(display->panel->panel_initialized) &&
-		!display->panel->doze_recoverying) {
-		sde_connector_schedule_status_work(display->drm_conn, false);
-		display->panel->doze_recoverying = true;
-		sde_connector_report_panel_dead(c_conn, true);
-	} else {
-		display->panel->doze_recoverying = false;
+	if (2511101 == display->panel->panel_version ||
+		2511102 == display->panel->panel_version) {
+		if (timing.refresh_rate != 30 && pre_fps == 30) {
+			display->panel->esd_config.esd_enabled = true;
+			sde_connector_schedule_status_work(display->drm_conn, true);
+		}
 	}
 
 	return rc;
@@ -8224,6 +8373,11 @@ static void dsi_display_handle_fifo_underflow(struct work_struct *work)
 	SDE_EVT32(SDE_EVTLOG_FUNC_EXIT);
 
 	mutex_unlock(&display->display_lock);
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+#ifdef BUILD_SMT
+	set_errorcode_value(&errcode_lcd, MIPI_ERR);
+#endif
+#endif
 
 	if (display->is_spurious_interrupt) {
 		dsi_display_report_dead(display);
@@ -8310,6 +8464,11 @@ end:
 	SDE_EVT32(SDE_EVTLOG_FUNC_EXIT);
 
 	mutex_unlock(&display->display_lock);
+#if IS_ENABLED(CONFIG_NOTHING_IS_FROGGER)
+#ifdef BUILD_SMT
+	set_errorcode_value(&errcode_lcd, MIPI_ERR);
+#endif
+#endif
 
 	if (display->is_spurious_interrupt) {
 		dsi_display_report_dead(display);
@@ -8799,6 +8958,9 @@ int dsi_display_pre_kickoff(struct drm_connector *connector,
 	int rc = 0, ret = 0;
 	int i;
 
+	struct drm_encoder *drm_enc = NULL;
+	struct sde_encoder_virt *sde_enc = NULL;
+
 	mode = display->panel->cur_mode;
 
 	/* check and setup MISR */
@@ -8859,6 +9021,26 @@ wait_failure:
 
 	if (!ret)
 		rc = dsi_display_set_roi(display, params->rois);
+
+	drm_enc = display->bridge->base.encoder;
+	if (display->send_fps_cmd_pending && drm_enc != NULL) {
+		sde_enc = to_sde_encoder_virt(drm_enc);
+		if (atomic_read(&sde_enc->vid_wait_vsync_cnt) > 0) {
+			ret = wait_event_timeout(sde_enc->wait_queue,
+				atomic_read(&sde_enc->vid_wait_vsync_cnt) < 1,
+				usecs_to_jiffies(display->wait_timeout_us));
+			if (ret == 0) {
+				DSI_INFO("wait vsync timeout\n");
+			}
+		}
+		mutex_lock(&display->panel->panel_lock);
+		display->queue_cmd_waits = true;
+		send_refreshrate_cmd(display->panel, mode->timing.refresh_rate);
+		display->queue_cmd_waits = false;
+		mutex_unlock(&display->panel->panel_lock);
+		display->send_fps_cmd_pending = false;
+		display->wait_timeout_us = 0;
+	}
 
 	return rc;
 }
@@ -8951,6 +9133,9 @@ int dsi_display_enable(struct dsi_display *display)
 	}
 	SDE_EVT32(SDE_EVTLOG_FUNC_ENTRY);
 
+	if (2513101 == display->panel->panel_version) {
+		display->panel->last_backlight_mode = UNDEFINED_MODE;
+	}
 	/*
 	 * Engine states and panel states are populated during splash
 	 * resource/trusted vm and hence we return early

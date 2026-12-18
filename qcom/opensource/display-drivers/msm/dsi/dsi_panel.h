@@ -316,6 +316,10 @@ struct dsi_panel {
 	bool update_init_gamma;
 	bool needs_gamma_restore;
 	struct dsi_panel_i2c_config i2c_config;
+	int panel_version;
+	int panel_batch_id;
+	int last_backlight_mode;
+	int panel_err_fg_gpio;
 };
 
 static inline bool dsi_panel_ulps_feature_enabled(struct dsi_panel *panel)
@@ -456,5 +460,4 @@ void dsi_panel_dealloc_cmd_packets(struct dsi_panel_cmd_set *set);
 int dsi_panel_set_lhbm_state(struct dsi_panel *panel, unsigned long fp_status);
 
 int send_refreshrate_cmd(struct dsi_panel *panel, int refreshrate);
-
 #endif /* _DSI_PANEL_H_ */

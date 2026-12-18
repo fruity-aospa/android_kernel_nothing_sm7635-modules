@@ -16,6 +16,7 @@
 #include <linux/string.h>
 #include <video/mipi_display.h>
 
+
 #include "dsi_panel.h"
 #include "dsi_ctrl_hw.h"
 #include "dsi_defs.h"
@@ -23,10 +24,10 @@
 #include "sde_dbg.h"
 #include "sde_dsc_helper.h"
 #include "sde_vdc_helper.h"
+#include "dsi_ctrl.h"
 
 #include <linux/soc/qcom/nt_display_notifier.h>
 #include "sde_trace.h"
-
 /**
  * topology is currently defined by a set of following 3 values:
  * 1. num of layer mixers
@@ -47,6 +48,10 @@
 #define MIN_PREFILL_LINES      40
 #define RSCC_MODE_THRESHOLD_TIME_US 40
 #define DCS_COMMAND_THRESHOLD_TIME_US 40
+#define NT37706A_VXN_T0_BATCH  0x11
+
+#define NORMAL_MAX_BL_LVL 2047
+#define HBM_MIN_BL_LVL 2048
 
 struct dsi_panel *nt_panel = NULL;
 #define DSI_PANEL_I2C_MIN_CMD_SIZE 3 /* slave, delay, len */
@@ -405,6 +410,9 @@ static int dsi_panel_power_off(struct dsi_panel *panel)
 	if (gpio_is_valid(panel->reset_config.disp_en_gpio))
 		gpio_set_value_cansleep(panel->reset_config.disp_en_gpio, 0);
 
+	if (panel->panel_version == 2511101 || panel->panel_version == 2511102)
+		usleep_range(1000, 1500);
+
 	if (gpio_is_valid(panel->reset_config.reset_gpio) &&
 					!panel->reset_gpio_always_on)
 		gpio_set_value_cansleep(panel->reset_config.reset_gpio, 0);
@@ -432,6 +440,120 @@ static int dsi_panel_power_off(struct dsi_panel *panel)
 
 	return rc;
 }
+
+static const uint32_t lhbm_bl_map_vals[] = {
+	157, 164, 164, 164, 164, 164, 164, 164, 168, 168, 168, 168, 168, 168, 168, 170, 170, 170, 170, 170,
+	170, 170, 174, 175, 175, 175, 175, 175, 175, 175, 175, 175, 175, 176, 176, 176, 177, 177, 177, 177,
+	177, 177, 177, 177, 177, 177, 177, 177, 177, 177, 177, 179, 179, 179, 179, 180, 180, 180, 182, 182,
+	182, 182, 182, 182, 182, 188, 188, 188, 188, 188, 188, 188, 192, 192, 192, 193, 193, 193, 193, 197,
+	197, 197, 197, 197, 197, 197, 199, 199, 199, 199, 199, 199, 199, 199, 199, 199, 200, 200, 200, 200,
+	200, 200, 200, 200, 200, 201, 201, 201, 202, 202, 202, 202, 202, 202, 202, 206, 206, 207, 207, 207,
+	207, 207, 212, 212, 212, 212, 212, 212, 212, 216, 217, 217, 217, 217, 217, 217, 217, 220, 221, 221,
+	221, 221, 221, 221, 222, 222, 222, 222, 223, 223, 223, 224, 224, 224, 224, 224, 224, 224, 225, 225,
+	225, 225, 225, 225, 225, 226, 227, 227, 227, 227, 227, 228, 231, 231, 231, 231, 231, 231, 231, 234,
+	236, 239, 241, 242, 242, 244, 244, 244, 244, 245, 247, 250, 250, 253, 257, 259, 261, 261, 261, 261,
+	261, 262, 262, 262, 266, 266, 269, 271, 273, 276, 276, 279, 280, 280, 280, 280, 280, 281, 283, 286,
+	288, 290, 292, 292, 292, 293, 293, 293, 293, 293, 294, 297, 299, 300, 303, 303, 306, 306, 306, 306,
+	306, 306, 306, 306, 309, 309, 313, 313, 313, 315, 315, 315, 317, 317, 317, 318, 318, 321, 321, 322,
+	322, 324, 327, 327, 327, 327, 330, 330, 330, 331, 334, 334, 336, 338, 338, 338, 338, 338, 338, 338,
+	340, 342, 343, 345, 345, 345, 345, 345, 345, 346, 348, 351, 351, 353, 353, 354, 354, 354, 354, 356,
+	358, 359, 361, 361, 361, 361, 361, 361, 361, 364, 365, 366, 369, 369, 369, 369, 369, 369, 371, 371,
+	372, 373, 375, 375, 376, 376, 376, 376, 378, 379, 379, 381, 383, 383, 383, 383, 383, 385, 386, 389,
+	390, 390, 390, 390, 390, 392, 393, 394, 395, 396, 396, 396, 396, 399, 400, 401, 403, 403, 403, 403,
+	403, 404, 405, 408, 408, 408, 408, 408, 409, 411, 413, 414, 414, 414, 414, 414, 414, 415, 417, 418,
+	420, 420, 420, 421, 422, 423, 424, 425, 428, 428, 428, 428, 430, 431, 433, 433, 433, 433, 434, 435,
+	436, 437, 437, 437, 437, 439, 441, 442, 444, 444, 444, 444, 445, 446, 450, 450, 450, 450, 450, 453,
+	455, 456, 456, 456, 456, 458, 459, 462, 463, 463, 464, 464, 465, 467, 469, 470, 470, 472, 472, 474,
+	476, 477, 477, 477, 477, 480, 481, 483, 484, 484, 484, 484, 487, 487, 490, 491, 491, 491, 492, 493,
+	495, 499, 499, 499, 501, 502, 505, 506, 508, 508, 508, 508, 510, 512, 513, 513, 513, 515, 516, 521,
+	521, 521, 522, 523, 524, 524, 526, 526, 526, 527, 531, 534, 534, 534, 534, 536, 538, 539, 540, 541,
+	543, 545, 547, 547, 547, 547, 548, 552, 553, 553, 553, 553, 556, 558, 559, 559, 559, 561, 562, 566,
+	566, 566, 566, 569, 570, 571, 572, 572, 572, 573, 576, 576, 576, 576, 576, 581, 583, 583, 583, 583,
+	586, 586, 587, 587, 587, 592, 599, 602, 602, 602, 603, 604, 604, 604, 604, 605, 606, 607, 607, 607,
+	611, 612, 614, 614, 614, 616, 617, 619, 619, 619, 621, 622, 625, 625, 625, 629, 631, 631, 631, 631,
+	634, 637, 637, 637, 639, 640, 641, 641, 642, 644, 645, 647, 647, 647, 648, 648, 651, 651, 652, 653,
+	660, 661, 661, 661, 662, 664, 666, 667, 667, 667, 670, 671, 671, 673, 674, 676, 676, 676, 680, 682,
+	683, 683, 683, 686, 686, 686, 686, 690, 691, 691, 692, 692, 695, 696, 696, 697, 698, 699, 700, 701,
+	703, 705, 705, 705, 706, 711, 711, 711, 711, 713, 714, 714, 714, 715, 717, 726, 726, 726, 727, 729,
+	729, 729, 731, 734, 734, 734, 737, 738, 738, 738, 739, 741, 741, 741, 743, 745, 745, 745, 748, 749,
+	749, 749, 751, 754, 754, 754, 756, 758, 758, 758, 760, 762, 763, 763, 764, 765, 765, 765, 768, 770,
+	770, 770, 772, 774, 774, 774, 775, 777, 777, 777, 782, 784, 784, 784, 786, 789, 790, 790, 791, 791,
+	791, 791, 793, 794, 794, 796, 798, 803, 803, 804, 805, 805, 805, 805, 806, 806, 808, 810, 811, 811,
+	813, 815, 816, 817, 819, 820, 821, 821, 821, 822, 822, 823, 825, 825, 825, 827, 830, 830, 830, 832,
+	833, 833, 833, 836, 836, 836, 844, 845, 845, 846, 847, 847, 847, 848, 851, 851, 851, 852, 852, 855,
+	856, 857, 857, 859, 859, 860, 860, 861, 863, 863, 866, 867, 867, 868, 870, 870, 870, 871, 874, 874,
+	876, 877, 877, 879, 881, 881, 881, 881, 882, 882, 884, 885, 885, 886, 888, 889, 889, 891, 892, 892,
+	894, 896, 896, 896, 902, 902, 902, 905, 905, 905, 906, 907, 907, 907, 909, 909, 910, 910, 911, 911,
+	913, 914, 914, 915, 918, 918, 918, 919, 919, 920, 922, 923, 924, 926, 927, 927, 928, 929, 929, 931,
+	931, 931, 934, 936, 936, 937, 939, 939, 940, 941, 943, 943, 944, 944, 946, 946, 947, 947, 947, 947,
+	947, 947, 947, 947, 948, 949, 950, 951, 951, 952, 953, 953, 954, 955, 955, 957, 958, 959, 961, 962,
+	963, 964, 964, 966, 967, 968, 969, 970, 971, 972, 974, 974, 975, 976, 977, 978, 980, 980, 981, 983,
+	984, 985, 986, 986, 987, 988, 989, 990, 993, 993, 994, 994, 995, 997, 998, 999, 1000, 1001, 1002, 1003,
+	1004, 1006, 1006, 1007, 1008, 1009, 1010, 1012, 1013, 1013, 1014, 1016, 1017, 1018, 1019, 1019, 1021, 1022, 1022, 1024,
+	1025, 1026, 1028, 1028, 1029, 1030, 1031, 1032, 1033, 1034, 1035, 1036, 1037, 1038, 1039, 1040, 1041, 1042, 1043, 1045,
+	1046, 1046, 1048, 1048, 1050, 1051, 1051, 1052, 1054, 1055, 1056, 1057, 1059, 1060, 1061, 1061, 1063, 1064, 1066, 1067,
+	1068, 1069, 1070, 1071, 1071, 1072, 1074, 1075, 1076, 1077, 1077, 1079, 1079, 1081, 1081, 1082, 1083, 1084, 1085, 1086,
+	1087, 1088, 1089, 1090, 1092, 1092, 1093, 1094, 1096, 1097, 1098, 1098, 1099, 1100, 1101, 1101, 1103, 1105, 1105, 1106,
+	1107, 1108, 1110, 1111, 1111, 1113, 1114, 1114, 1117, 1117, 1119, 1120, 1121, 1122, 1122, 1123, 1124, 1125, 1125, 1127,
+	1128, 1129, 1130, 1131, 1131, 1132, 1133, 1134, 1135, 1136, 1138, 1139, 1140, 1141, 1142, 1143, 1145, 1146, 1147, 1148,
+	1150, 1150, 1152, 1153, 1153, 1155, 1155, 1157, 1158, 1158, 1160, 1161, 1162, 1162, 1163, 1164, 1165, 1167, 1167, 1169,
+	1170, 1170, 1172, 1173, 1173, 1174, 1176, 1176, 1179, 1179, 1181, 1182, 1182, 1183, 1184, 1185, 1187, 1188, 1189, 1190,
+	1192, 1193, 1194, 1194, 1195, 1196, 1197, 1198, 1199, 1200, 1201, 1202, 1203, 1205, 1205, 1205, 1206, 1208, 1208, 1209,
+	1211, 1211, 1213, 1214, 1215, 1217, 1217, 1220, 1220, 1221, 1222, 1224, 1225, 1225, 1227, 1228, 1229, 1230, 1231, 1232,
+	1233, 1234, 1235, 1236, 1236, 1238, 1239, 1239, 1240, 1241, 1242, 1244, 1245, 1246, 1247, 1248, 1249, 1249, 1250, 1251,
+	1252, 1253, 1254, 1256, 1257, 1258, 1259, 1261, 1261, 1261, 1263, 1264, 1265, 1266, 1266, 1268, 1268, 1269, 1270, 1272,
+	1272, 1275, 1275, 1276, 1277, 1278, 1278, 1279, 1282, 1283, 1283, 1284, 1286, 1286, 1287, 1288, 1289, 1289, 1291, 1292,
+	1292, 1293, 1294, 1294, 1295, 1297, 1297, 1298, 1298, 1299, 1300, 1301, 1301, 1302, 1303, 1305, 1305, 1306, 1308, 1308,
+	1309, 1310, 1310, 1311, 1312, 1312, 1314, 1315, 1316, 1317, 1318, 1318, 1319, 1320, 1321, 1322, 1323, 1323, 1324, 1325,
+	1326, 1327, 1327, 1328, 1330, 1331, 1331, 1333, 1334, 1335, 1336, 1336, 1338, 1338, 1339, 1339, 1340, 1342, 1343, 1343,
+	1345, 1345, 1346, 1347, 1348, 1348, 1349, 1350, 1351, 1352, 1353, 1353, 1354, 1355, 1356, 1357, 1358, 1359, 1360, 1360,
+	1361, 1362, 1363, 1365, 1365, 1366, 1366, 1368, 1368, 1370, 1370, 1371, 1372, 1373, 1374, 1374, 1376, 1376, 1377, 1377,
+	1378, 1380, 1380, 1381, 1382, 1383, 1384, 1385, 1385, 1386, 1387, 1388, 1389, 1389, 1391, 1391, 1392, 1393, 1394, 1395,
+	1395, 1397, 1398, 1398, 1399, 1400, 1401, 1402, 1403, 1404, 1404, 1404, 1408, 1408, 1408, 1409, 1410, 1410, 1411, 1412,
+	1413, 1414, 1414, 1415, 1416, 1417, 1418, 1419, 1420, 1421, 1421, 1422, 1423, 1424, 1425, 1426, 1426, 1428, 1428, 1430,
+	1430, 1432, 1432, 1433, 1434, 1435, 1435, 1436, 1437, 1437, 1438, 1439, 1441, 1442, 1442, 1444, 1444, 1445, 1446, 1446,
+	1447, 1449, 1449, 1450, 1452, 1452, 1453, 1454, 1455, 1455, 1456, 1457, 1458, 1459, 1460, 1461, 1461, 1463, 1463, 1464,
+	1466, 1467, 1468, 1470, 1471, 1471, 1473, 1473, 1474, 1474, 1474, 1475, 1476, 1476, 1477, 1478, 1479, 1480, 1480, 1481,
+	1481, 1483, 1484, 1485, 1486, 1486, 1487, 1488, 1488, 1489, 1490, 1491, 1491, 1493, 1494, 1495, 1496, 1497, 1497, 1498,
+	1500, 1501, 1501, 1502, 1503, 1504, 1505, 1505, 1505, 1507, 1508, 1509, 1509, 1511, 1512, 1513, 1514, 1514, 1515, 1516,
+	1517, 1518, 1518, 1519, 1519, 1521, 1522, 1523, 1523, 1524, 1525, 1525, 1526, 1528, 1528, 1529, 1530, 1531, 1531, 1532,
+	1533, 1534, 1536, 1537, 1538, 1539, 1539, 1540, 1541, 1542, 1543, 1544, 1547, 1548, 1549, 1549, 1550, 1551, 1551, 1552,
+	1553, 1554, 1554, 1556, 1556, 1557, 1558, 1559, 1560, 1561, 1562, 1563, 1563, 1564, 1565, 1565, 1566, 1566, 1566, 1568,
+	1568, 1568, 1569, 1572, 1572, 1573, 1574, 1574, 1576, 1576, 1577, 1578, 1579, 1580, 1581, 1582, 1582, 1583, 1584, 1585,
+	1586, 1588, 1588, 1588, 1589, 1589, 1591, 1592, 1593, 1593, 1594, 1595, 1595, 1597, 1598, 1598, 1600, 1601, 1602, 1602,
+	1603, 1603, 1605, 1607, 1607, 1608, 1608, 1609, 1610, 1611, 1612, 1613, 1613, 1614, 1615, 1617, 1617, 1618, 1621, 1621,
+	1622, 1623, 1624, 1625, 1625, 1626, 1626, 1628, 1629, 1630, 1630, 1631, 1632, 1632, 1633, 1633, 1634, 1635, 1636, 1637,
+	1638, 1639, 1641, 1641, 1642, 1643, 1643, 1643, 1645, 1646, 1647, 1648, 1650, 1650, 1651, 1651, 1652, 1652, 1652, 1653,
+	1654, 1654, 1654, 1656, 1657, 1657, 1658, 1658, 1660, 1661, 1662, 1663, 1664, 1665, 1666, 1667, 1668, 1668, 1669, 1670,
+	1671, 1672, 1673, 1673, 1674, 1674, 1675, 1676, 1677, 1678, 1680, 1680, 1681, 1683, 1683, 1683, 1684, 1685, 1686, 1690,
+	1691, 1691, 1692, 1692, 1693, 1694, 1694, 1695, 1697, 1697, 1699, 1700, 1701, 1702, 1702, 1702, 1703, 1704, 1704, 1705,
+	1706, 1707, 1708, 1710, 1710, 1711, 1711, 1712, 1713, 1715, 1715, 1717, 1717, 1718, 1718, 1720, 1721, 1722, 1723, 1723,
+	1724, 1725, 1725, 1726, 1726, 1727, 1729, 1730, 1731, 1731, 1732, 1732, 1733, 1733, 1733, 1735, 1735, 1737, 1737, 1737,
+	1738, 1739, 1740, 1741, 1741, 1742, 1743, 1744, 1745, 1746, 1746, 1748, 1749, 1750, 1750, 1754, 1754, 1756, 1757, 1758,
+	1759, 1761, 1764, 1764, 1765, 1765, 1767, 1768, 1770, 1772, 1773, 1774, 1776, 1777, 1779, 1780, 1782, 1783, 1784, 1785,
+	1786, 1786, 1789, 1789, 1791, 1791, 1794, 1795, 1796, 1798, 1799, 1800, 1801, 1801, 1803, 1805, 1806, 1808, 1808, 1809,
+	1810, 1811, 1811, 1811, 1813, 1815, 1816, 1818, 1820, 1820, 1821, 1822, 1825, 1825, 1826, 1827, 1828, 1829, 1830, 1834,
+	1835, 1837, 1837, 1838, 1840, 1841, 1841, 1842, 1844, 1845, 1847, 1851, 1853, 1853, 1855, 1858, 1859, 1860, 1863, 1864,
+	1864, 1865, 1865, 1866, 1869, 1870, 1872, 1872, 1874, 1875, 1876, 1878, 1879, 1880, 1882, 1883, 1884, 1884, 1884, 1885,
+	1885, 1885, 1887, 1888, 1890, 1891, 1891, 1893, 1894, 1897, 1898, 1899, 1899, 1904, 1904, 1905, 1906, 1907, 1910, 1911,
+	1913, 1914, 1916, 1916, 1918, 1919, 1921, 1922, 1923, 1925, 1925, 1925, 1925, 1925, 1927, 1929, 1930, 1931, 1932, 1934,
+	1934, 1936, 1936, 1938, 1939, 1940, 1942, 1942, 1943, 1945, 1947, 1948, 1949, 1950, 1951, 1954, 1958, 1959, 1959, 1963,
+	1964, 1964, 1964, 1967, 1967, 1968, 1969, 1969, 1970, 1970, 1970, 1972, 1973, 1976, 1976, 1978, 1979, 1980, 1983, 1984,
+	1985, 1986, 1988, 1989, 1990, 1990, 1990, 1992, 1995, 1996, 1998, 1998, 1999, 1999, 2001, 2007, 2007, 2007, 2009, 2010,
+	2010, 2011, 2011, 2014, 2014, 2015, 2018, 2019, 2020, 2021, 2021, 2024, 2025, 2025, 2027, 2029, 2030, 2032, 2032, 2034,
+	2035, 2035, 2037, 2038, 2039, 2042, 2043, 2044, 2045, 2046, 2046, 2047, 2047, 2047
+};
+
+static uint32_t map_lhbm_level(u32 bl_lvl)
+{
+	u32 mark = bl_lvl;
+	if(mark < 54){
+		mark = 54;
+	}
+	mark -= 54;
+    return lhbm_bl_map_vals[mark];
+}
+
 static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 				enum dsi_cmd_set_type type)
 {
@@ -441,7 +563,9 @@ static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 	u32 count;
 	enum dsi_cmd_set_state state;
 	struct dsi_display_mode *mode;
-
+	static u8 brightness_payload[3];
+	static u8 display_ctrl_payload[2];
+	u32 brightness;
 	if (!panel || !panel->cur_mode)
 		return -EINVAL;
 
@@ -459,6 +583,47 @@ static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 	}
 
 	for (i = 0; i < count; i++) {
+		if (2513101 == panel->panel_version)
+		{
+			if ((type == DSI_CMD_SET_LHBM_ON || type == DSI_CMD_SET_LHBM_OFF)){
+				brightness = panel->bl_config.brightness;
+				if((i == 2) && (type == DSI_CMD_SET_LHBM_OFF)){
+						if(brightness >= HBM_MIN_BL_LVL){
+								display_ctrl_payload[0] = 0x53;
+								display_ctrl_payload[1] = 0xE0;
+						}else{
+								display_ctrl_payload[0] = 0x53;
+								display_ctrl_payload[1] = 0x20;
+						}
+						cmds->msg.tx_buf = display_ctrl_payload;
+				}
+
+				if(i == 7){
+					if (type == DSI_CMD_SET_LHBM_ON){
+						if(brightness <= NORMAL_MAX_BL_LVL){
+							brightness = map_lhbm_level(brightness);
+						}
+						else{
+							brightness = NORMAL_MAX_BL_LVL;
+						}
+						DSI_INFO("Lhbm_on update brightness to 0x%04X\n", brightness);
+						brightness_payload[0] = 0x51;
+						brightness_payload[1] = (brightness >> 8) & 0xFF;
+						brightness_payload[2] = brightness & 0xFF;
+						cmds->msg.tx_buf = brightness_payload;
+					}
+					if (type == DSI_CMD_SET_LHBM_OFF){
+						brightness_payload[0] = 0x51;
+						brightness_payload[1] = (brightness >> 8) & 0xFF;
+						brightness_payload[2] = brightness & 0xFF;
+						DSI_INFO("Lhbm_off update brightness to 0x%04X\n", brightness);
+
+						cmds->msg.tx_buf = brightness_payload;
+					}
+				}
+			}
+		}
+
 		cmds->ctrl_flags = 0;
 
 		if (state == DSI_CMD_SET_STATE_LP)
@@ -481,6 +646,24 @@ static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 error:
 	return rc;
 }
+
+void dsi_panel_switch_osc_freq(struct dsi_panel *panel, int osc_flag)
+{
+	int rc = 0;
+
+	mutex_lock(&panel->panel_lock);
+	if (osc_flag) {
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_OSC_TWO);
+		if (rc)
+			DSI_ERR("[%s] failed to send DSI_CMD_SET_OSC_TWO cmd, rc=%d\n", panel->name, rc);
+	} else {
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_OSC_ONE);
+		if (rc)
+			DSI_ERR("[%s] failed to send DSI_CMD_SET_OSC_ONE cmd, rc=%d\n", panel->name, rc);
+	}
+	mutex_unlock(&panel->panel_lock);
+}
+EXPORT_SYMBOL(dsi_panel_switch_osc_freq);
 
 static int dsi_panel_pinctrl_deinit(struct dsi_panel *panel)
 {
@@ -560,6 +743,7 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	int rc = 0;
 	unsigned long mode_flags = 0;
 	struct mipi_dsi_device *dsi = NULL;
+	u8 payload[1] = {0x04};
 
 	if (!panel || (bl_lvl > 0xffff)) {
 		DSI_ERR("invalid params\n");
@@ -575,12 +759,98 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (panel->bl_config.bl_inverted_dbv)
 		bl_lvl = (((bl_lvl & 0xff) << 8) | (bl_lvl >> 8));
 
+	if ((30 == panel->cur_mode->timing.refresh_rate) && bl_lvl !=0) {
+		if (2511101 == panel->panel_version || 2511102 == panel->panel_version) {
+			mipi_dsi_dcs_write(dsi, 0x6F, payload, sizeof(payload));
+		}
+	}
+
 	rc = mipi_dsi_dcs_set_display_brightness(dsi, bl_lvl);
 	if (rc < 0)
 		DSI_ERR("failed to update dcs backlight:%d\n", bl_lvl);
 
 	if (unlikely(panel->bl_config.lp_mode))
 		dsi->mode_flags = mode_flags;
+
+	return rc;
+}
+
+static int send_dimming_cmd_via_host_sub(struct dsi_panel *panel, u32 bl_lvl, int hbm_mode_enable)
+{
+	int i, rc = 0;
+	struct mipi_dsi_host *host = panel->host;
+	u8 dimming_cmd[] = {0x53, 0x20};
+	u8 brightness_cmd[] = {0x51, (bl_lvl >> 8) & 0xFF, bl_lvl & 0xFF};
+
+	if (hbm_mode_enable) {
+		dimming_cmd[1] = 0xE0;
+	}
+
+	if (!panel || (bl_lvl > 0xffff)) {
+		DSI_ERR("invalid params\n");
+		return -EINVAL;
+	}
+
+	struct dsi_cmd_desc cmds[2] = {
+		{
+			.msg = {
+				.type = MIPI_DSI_DCS_SHORT_WRITE_PARAM,
+				.flags = MIPI_DSI_MSG_USE_LPM,
+				.tx_len = sizeof(dimming_cmd),
+				.tx_buf = dimming_cmd,
+			},
+			.ctrl_flags = 0,
+			.ctrl = 0,
+			.post_wait_ms = 0,
+		},
+		{
+			.msg = {
+				.type = MIPI_DSI_DCS_LONG_WRITE,
+				.flags = MIPI_DSI_MSG_USE_LPM,
+				.tx_len = sizeof(brightness_cmd),
+				.tx_buf = brightness_cmd,
+			},
+			.ctrl_flags = 0,
+			.ctrl = 0,
+			.post_wait_ms = 0,
+		}
+	};
+
+	for (i = 0; i < 2; i++) {
+
+		if (i == 0)
+			cmds[i].msg.flags |= 0x40;
+
+		if (i == 1)
+			cmds[i].msg.flags |= 0x00;
+
+		rc = dsi_host_transfer_sub(host, &cmds[i]);
+		if (rc < 0) {
+			DSI_ERR("Failed to send cmd %d, rc=%d\n", i, rc);
+			break;
+		}
+	}
+
+	if (!rc) {
+		DSI_INFO("Panel hbm status: %s\n", hbm_mode_enable ? "on" : "off");
+	}
+
+	return rc;
+}
+
+static int dsi_panel_update_hbm_backlight(struct dsi_panel *panel, u32 bl_lvl)
+{
+	int rc = 0;
+	int hbm_mode_enable = (bl_lvl < HBM_MIN_BL_LVL) ? 0 : 1;
+	int current_mode = hbm_mode_enable;
+
+	if (current_mode != panel->last_backlight_mode) {
+		rc = send_dimming_cmd_via_host_sub(panel, bl_lvl, hbm_mode_enable);
+	} else {
+		rc = dsi_panel_update_backlight(panel, bl_lvl);
+	}
+
+	panel->last_backlight_mode = current_mode;
 
 	return rc;
 }
@@ -650,6 +920,13 @@ int dsi_panel_set_lhbm_state(struct dsi_panel *panel, unsigned long fp_status)
 	if (panel->panel_initialized) {
 		if (fp_status && !panel->lhbm_state) {
 			SDE_ATRACE_BEGIN("DSI_CMD_SET_LHBM_ON");
+			if (2513101 == panel->panel_version) {
+				if (panel->bl_config.brightness > NORMAL_MAX_BL_LVL) {
+					rc = send_dimming_cmd_via_host_sub(panel, NORMAL_MAX_BL_LVL, 0);
+					if (rc)
+						DSI_ERR("unable to set bl_lvl 2047\n");
+				}
+			}
 			rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_LHBM_ON);
 			SDE_ATRACE_END("DSI_CMD_SET_LHBM_ON");
 			panel->lhbm_state = true;
@@ -680,14 +957,30 @@ int dsi_panel_set_lhbm_state(struct dsi_panel *panel, unsigned long fp_status)
 	return rc;
 }
 
-
 int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 {
 	int rc = 0;
 	struct dsi_backlight_config *bl = &panel->bl_config;
+	static int lcm_vdc_state = 0;
 
 	if (panel->host_config.ext_bridge_mode)
 		return 0;
+
+	if (2513101 == panel->panel_version) {
+		if (bl_lvl > 4090 && !lcm_vdc_state) {
+			rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_VDC_OFF);
+			DSI_INFO("set vdc_off");
+			lcm_vdc_state = 1;
+			if (rc)
+				DSI_ERR("[%s] failed to send DSI_CMD_SET_VDC_OFF cmd, rc=%d\n", panel->name, rc);
+		} else if (lcm_vdc_state && bl_lvl <= 4090) {
+			rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_VDC_ON);
+			DSI_INFO("set vdc_on");
+			lcm_vdc_state = 0;
+			if (rc)
+				DSI_ERR("[%s] failed to send DSI_CMD_SET_VDC_ON cmd, rc=%d\n", panel->name, rc);
+		}
+	}
 
 	DSI_DEBUG("backlight type:%d lvl:%d\n", bl->type, bl_lvl);
 	switch (bl->type) {
@@ -695,7 +988,11 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 		rc = backlight_device_set_brightness(bl->raw_bd, bl_lvl);
 		break;
 	case DSI_BACKLIGHT_DCS:
-		rc = dsi_panel_update_backlight(panel, bl_lvl);
+		if (2513101 == panel->panel_version) {
+			rc = dsi_panel_update_hbm_backlight(panel, bl_lvl);
+		} else {
+			rc = dsi_panel_update_backlight(panel, bl_lvl);
+		}
 		break;
 	case DSI_BACKLIGHT_EXTERNAL:
 		break;
@@ -1249,6 +1546,22 @@ static int dsi_panel_parse_misc_host_config(struct dsi_host_common_cfg *host,
 	host->line_insertion_enable = (rc || host->vpadding <= 0) ? false : true;
 	DSI_DEBUG("[%s] DMA scheduling parameters Line: %d Window: %d\n", name,
 			host->dma_sched_line, host->dma_sched_window);
+
+	host->null_insertion_enabled = utils->read_bool(utils->data,
+						"qcom,null-insertion-enabled");
+	if (host->null_insertion_enabled) {
+		val = 0;
+		rc = utils->read_u32(utils->data, "qcom,null-insertion-wc", &val);
+		if (rc) {
+			host->null_insertion_wc = 0;
+			host->null_insertion_enabled = false;
+		} else {
+			host->null_insertion_wc = val;
+		}
+		DSI_ERR("[%s] Null packet insertion with %d bytes of payload\n",
+			name, host->null_insertion_wc);
+	}
+
 	return 0;
 }
 
@@ -1990,8 +2303,19 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-switch-120hz-command",
 	"qcom,mdss-dsi-switch-90hz-command",
 	"qcom,mdss-dsi-switch-60hz-command",
+	"qcom,mdss-dsi-switch-120hz-command-compatibility",
+	"qcom,mdss-dsi-switch-90hz-command-compatibility",
+	"qcom,mdss-dsi-switch-60hz-command-compatibility",
 	"qcom,mdss-dsi-switch-30hz-command",
+	"qcom,mdss-dsi-switch-30hz-gear0-command",
+	"qcom,mdss-dsi-switch-30hz-gear1-command",
+	"qcom,mdss-dsi-switch-30hz-gear2-command",
+	"qcom,mdss-dsi-switch-30hz-gear3-command",
 	"qcom,mdss-dsi-exit-30hz-command",
+	"qcom,mdss-dsi-switch-osc-one-command",
+	"qcom,mdss-dsi-switch-osc-two-command",
+	"qcom,mdss-dsi-vdc-on-command",
+	"qcom,mdss-dsi-vdc-off-command",
 };
 
 const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
@@ -2026,8 +2350,19 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-switch-120hz-command-state",
 	"qcom,mdss-dsi-switch-90hz-command-state",
 	"qcom,mdss-dsi-switch-60hz-command-state",
+	"qcom,mdss-dsi-switch-120hz-command-state-compatibility",
+	"qcom,mdss-dsi-switch-90hz-command-state-compatibility",
+	"qcom,mdss-dsi-switch-60hz-command-state-compatibility",
 	"qcom,mdss-dsi-switch-30hz-command-state",
+	"qcom,mdss-dsi-switch-30hz-gear0-command-state",
+	"qcom,mdss-dsi-switch-30hz-gear1-command-state",
+	"qcom,mdss-dsi-switch-30hz-gear2-command-state",
+	"qcom,mdss-dsi-switch-30hz-gear3-command-state",
 	"qcom,mdss-dsi-exit-30hz-command-state",
+	"qcom,mdss-dsi-switch-osc-one-command-state",
+	"qcom,mdss-dsi-switch-osc-two-command-state",
+	"qcom,mdss-dsi-vdc-on-command-state",
+	"qcom,mdss-dsi-vdc-off-command-state",
 };
 
 int dsi_panel_get_cmd_pkt_count(const char *data, u32 length, u32 *cnt)
@@ -4252,9 +4587,32 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 		goto error;
 	}
 
-	if (!strcmp(panel->name, "rm69220 amoled vid mode dsi visionox panel with DSC")
-		|| !strcmp(panel->name, "rm69220 amoled vid mode dsi BOE panel with DSC")) {
+	rc = utils->read_u32(utils->data, "qcom,mdss-dsi-panel-version", &panel->panel_version);
+	if (rc) {
+		DSI_ERR("failed to read qcom,mdss-dsi-panel-version, rc=%d\n",
+		       rc);
+	}
+	
+	if (2411101 == panel->panel_version || 2411102 == panel->panel_version) {
 		nt_panel = panel;
+	}
+
+
+	if (2511101 == panel->panel_version || 2511102 == panel->panel_version
+		|| 0 == panel->panel_version) {
+		nt_panel = panel;
+	}
+
+	if (2513101 == panel->panel_version){
+		nt_panel = panel;
+	}
+
+	if (2513101 == panel->panel_version) {
+		panel->panel_err_fg_gpio = utils->get_named_gpio(utils->data,
+						"qcom,platform-err-fg-gpio", 0);
+		if (!gpio_is_valid(panel->panel_err_fg_gpio)) {
+				DSI_ERR("[%s] err-fg gpio not provided\n", panel->name);
+		}
 	}
 
 	panel->power_mode = SDE_MODE_DPMS_ON;
@@ -5361,7 +5719,9 @@ extern int nt_update_backlight(void);
 int send_refreshrate_cmd(struct dsi_panel *panel, int refreshrate)
 {
 	int rc = 0;
-	mutex_lock(&panel->panel_lock);
+	int brightness;
+	enum dsi_cmd_set_type cmd_set_120, cmd_set_90, cmd_set_60, cmd_set_30;
+
 	if (panel->lhbm_state) {
 		goto error;
 	}
@@ -5377,34 +5737,60 @@ int send_refreshrate_cmd(struct dsi_panel *panel, int refreshrate)
 		}
 	}
 
-	if (refreshrate == 120) {
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_120HZ);
-		if (rc) {
-			DSI_ERR("[%s] failed to send DSI_CMD_SET_120HZ cmds, rc=%d\n",
-			       panel->name, rc);
-			goto error;
-		}
-	} else if (refreshrate == 90) {
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_90HZ);
-		if (rc) {
-			DSI_ERR("[%s] failed to send DSI_CMD_SET_90HZ cmds, rc=%d\n",
-			       panel->name, rc);
-			goto error;
-		}
-	} else if (refreshrate == 60) {
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_60HZ);
-		if (rc) {
-			DSI_ERR("[%s] failed to send DSI_CMD_SET_60HZ cmds, rc=%d\n",
-			       panel->name, rc);
-			goto error;
-		}
-	} else if (refreshrate == 30) {
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_30HZ);
-		if (rc) {
-			DSI_ERR("[%s] failed to send DSI_CMD_SET_30HZ cmds, rc=%d\n",
-			       panel->name, rc);
-			goto error;
-		}
+	brightness = panel->bl_config.brightness;
+
+	if ((2511101 == panel->panel_version &&
+		panel->panel_batch_id == NT37706A_VXN_T0_BATCH)	||
+		(2511102 == panel->panel_version)) {
+		cmd_set_120 = DSI_CMD_SET_120HZ;
+		cmd_set_90 = DSI_CMD_SET_90HZ;
+		cmd_set_60 = DSI_CMD_SET_60HZ;
+		if (brightness >= 1000)
+			cmd_set_30 = DSI_CMD_SET_30HZ_GEAR3;
+		else if (brightness >= 700)
+			cmd_set_30 = DSI_CMD_SET_30HZ_GEAR2;
+		else
+			cmd_set_30 = DSI_CMD_SET_30HZ_GEAR1;
+	} else if ((2511101 == panel->panel_version &&
+		panel->panel_batch_id != NT37706A_VXN_T0_BATCH)) {
+		cmd_set_120 = DSI_CMD_SET_120HZ_COMPAT;
+		cmd_set_90 = DSI_CMD_SET_90HZ_COMPAT;
+		cmd_set_60 = DSI_CMD_SET_60HZ_COMPAT;
+		if (brightness >= 1000)
+			cmd_set_30 = DSI_CMD_SET_30HZ_GEAR3;
+		else if (brightness >= 700)
+			cmd_set_30 = DSI_CMD_SET_30HZ_GEAR2;
+		else
+			cmd_set_30 = DSI_CMD_SET_30HZ_GEAR1;
+	} else {
+		cmd_set_120 = DSI_CMD_SET_120HZ;
+		cmd_set_90 = DSI_CMD_SET_90HZ;
+		cmd_set_60 = DSI_CMD_SET_60HZ;
+		cmd_set_30 = DSI_CMD_SET_30HZ;
+	}
+
+	switch (refreshrate) {
+		case 120:
+			rc = dsi_panel_tx_cmd_set(panel, cmd_set_120);
+			break;
+		case 90:
+			rc = dsi_panel_tx_cmd_set(panel, cmd_set_90);
+			break;
+		case 60:
+			rc = dsi_panel_tx_cmd_set(panel, cmd_set_60);
+			break;
+		case 30:
+			if (panel->last_refresh_rate != 30)
+				rc = dsi_panel_tx_cmd_set(panel, cmd_set_30);
+			break;
+		default:
+			DSI_ERR("[%s] unsupported refresh rate: %d\n", panel->name, refreshrate);
+			rc = -EINVAL;
+			break;
+	}
+	if (rc) {
+		DSI_ERR("[%s] [%s] failed to send set fps cmds, rc=%d\n", __func__, panel->name, rc);
+		goto error;
 	}
 
 	if (panel->last_refresh_rate == 30 && refreshrate != 30) {
@@ -5416,7 +5802,6 @@ int send_refreshrate_cmd(struct dsi_panel *panel, int refreshrate)
 	panel->last_refresh_rate = refreshrate;
 
 error:
-	mutex_unlock(&panel->panel_lock);
 	return 0;
 }
 
@@ -5455,7 +5840,21 @@ int dsi_panel_enable(struct dsi_panel *panel)
 	}
 	panel->panel_initialized = true;
 	panel->update_init_gamma = false;
-	panel->last_refresh_rate = 120;
+
+	if (30 == panel->cur_mode->timing.refresh_rate) {
+		if (2511101 == panel->panel_version || 2511102 == panel->panel_version) {
+			DSI_INFO("[%s] send cmd_30hz_gear0\n", panel->name);
+			rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_30HZ_GEAR0);
+			if (rc)
+				DSI_ERR("[%s] failed to send DSI_CMD_SET_30HZ_GEAR0 cmds, rc=%d\n",
+					   panel->name, rc);
+		}
+	}
+
+	if (2411101 == panel->panel_version || 2411102 == panel->panel_version) {
+		panel->last_refresh_rate = 120;
+	}
+
 error:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -5584,7 +5983,6 @@ int dsi_panel_post_unprepare(struct dsi_panel *panel)
 		DSI_ERR("invalid params\n");
 		return -EINVAL;
 	}
-
 	mutex_lock(&panel->panel_lock);
 
 	rc = dsi_panel_power_off(panel);
