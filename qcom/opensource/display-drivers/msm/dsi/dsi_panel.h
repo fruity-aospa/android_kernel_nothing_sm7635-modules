@@ -460,4 +460,5 @@ void dsi_panel_dealloc_cmd_packets(struct dsi_panel_cmd_set *set);
 int dsi_panel_set_lhbm_state(struct dsi_panel *panel, unsigned long fp_status);
 
 int send_refreshrate_cmd(struct dsi_panel *panel, int refreshrate);
+int dsi_panel_send_panel_sync_dcs(struct dsi_panel *panel);
 #endif /* _DSI_PANEL_H_ */
